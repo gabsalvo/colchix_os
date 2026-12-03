@@ -33,11 +33,21 @@ mkdir -p \
     /ram/etc/ssh \
     /ram/mnt
 chmod 1777 /ram/tmp /ram/var/tmp
-chmod 0755 /ram/var/empty
-chmod 0700 /ram/root /ram/etc/ssh
+chmod 0755 /ram/var/empty /ram/run/dbus
+chmod 0700 /ram/root /ram/etc/ssh /ram/var/lib/iwd /ram/var/lib/dhcpcd
+chown messagebus:messagebus /ram/run/dbus 2>/dev/null || true
+chown dhcpcd:dhcpcd /ram/var/lib/dhcpcd 2>/dev/null || chown nobody:nobody /ram/var/lib/dhcpcd 2>/dev/null || true
 ln -snf /ram/run /ram/var/run
 : > /ram/etc/resolv.conf
-echo "840g3000000000000000000000000001" > /ram/etc/machine-id
+if [ -r /etc/shadow.ro ]; then
+    cp /etc/shadow.ro /ram/etc/shadow
+    chmod 0640 /ram/etc/shadow
+fi
+if command -v dbus-uuidgen >/dev/null 2>&1; then
+    dbus-uuidgen > /ram/etc/machine-id 2>/dev/null || echo "c01c4184030000000000000000000001" > /ram/etc/machine-id
+else
+    echo "c01c4184030000000000000000000001" > /ram/etc/machine-id
+fi
 cp /ram/etc/machine-id /ram/var/lib/dbus/machine-id
 
 # 2b. Launch Colchix AI 60 FPS /dev/fb0 boot splash in parallel with remaining boot work (zero wasted boot time)
@@ -86,6 +96,7 @@ fi
 
 # 4. Basic system identity, Italian default console keymap & loopback networking
 hostname -F /etc/hostname 2>/dev/null || hostname themis
+echo "it" > /ram/run/keymap
 if [ -c /dev/tty1 ] && [ -r /usr/share/bkeymaps/it/it.bmap.gz ]; then
     zcat /usr/share/bkeymaps/it/it.bmap.gz | loadkmap >/dev/tty1 2>>/ram/var/log/boot.log || true
 fi
@@ -107,60 +118,16 @@ if [ -n "$SPLASH_PID" ]; then
     [ -w /dev/tty1 ] && printf '\033[2J\033[H' > /dev/tty1 2>/dev/null || true
 fi
 
-# 7. Print concise boot banner to available consoles
-MEM_TOTAL_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-MEM_FREE_KB="$(awk '/^MemFree:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-MEM_BUF_KB="$(awk '/^Buffers:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-MEM_CACHED_KB="$(awk '/^Cached:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-MEM_SRECL_KB="$(awk '/^SReclaimable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-MEM_USED_KB="$(( MEM_TOTAL_KB - MEM_FREE_KB - MEM_BUF_KB - MEM_CACHED_KB - MEM_SRECL_KB ))"
-[ "$MEM_USED_KB" -lt 0 ] && MEM_USED_KB="$(( MEM_TOTAL_KB - MEM_FREE_KB ))"
-MEM_USED_MB="$(( MEM_USED_KB / 1024 ))"
-MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
-
-# Tune Linux VT 16-color palette on /dev/tty1 to exact Colchix brand colors (#096B4F emerald & #2EE5A5 mint)
+# 7. Print Colchix ASCII boot banner + live system telemetry to available consoles
 if [ -w /dev/tty1 ]; then
     printf '\033]P2096B4F\033]PA2EE5A5' > /dev/tty1 2>/dev/null || true
 fi
-
-# ANSI palette for solid Colchix emerald icon + crisp geometric COLCHIX ASCII lockup
-BG="$(printf '\033[42m')"
-B_X="$(printf '\033[1;37;42m')"
-B_M="$(printf '\033[1;32;42m')"
-C_EM="$(printf '\033[1;32m')"
-C_GRN="$(printf '\033[0;32m')"
-C_WHT="$(printf '\033[1;37m')"
-C_DIM="$(printf '\033[0;37m')"
-C_GRY="$(printf '\033[1;30m')"
-R="$(printf '\033[0m')"
-HOST_NOW="$(hostname 2>/dev/null || echo themis)"
-KERN_NOW="$(uname -r)"
-
-BANNER="
-    ${BG}                 ${R}      ${C_WHT}  _____  ____  _      _____ _   _ _____ __   __${R}
-   ${BG}                   ${R}     ${C_WHT} / ____|/ __ \\| |    / ____| | | |_   _|\\ \\ / /${R}
-  ${BG}    ${B_X}\\\\${BG}         ${B_X}//${BG}    ${R}    ${C_WHT}| |    | |  | | |   | |    | |_| | | |   \\ V / ${R}
-  ${BG}      ${B_X}\\\\${BG}     ${B_X}//${BG}      ${R}    ${C_WHT}| |    | |  | | |   | |    |  _  | | |    > <  ${R}
-  ${BG}        ${B_X}\\\\${BG} ${B_X}//${BG}        ${R}    ${C_EM}| |____| |__| | |___| |____| | | |_| |_  / . \\ ${R}
-  ${BG}    ${B_M}-----${B_X} X ${B_M}-----${BG}    ${R}    ${C_EM} \\_____|\\____/|______\\_____|_| |_|_____|/_/ \\_\\${R}
-  ${BG}        ${B_X}//${BG} ${B_X}\\\\${BG}        ${R}
-  ${BG}      ${B_X}//${BG}     ${B_X}\\\\${BG}      ${R}     ${C_EM}\"Where no question can't go unanswered\"${R}
-  ${BG}    ${B_X}//${BG}         ${B_X}\\\\${BG}    ${R}    ${C_GRN}-----------------------------------------------${R}
-   ${BG}                   ${R}     ${C_WHT}OS${R}     : Colchix OS (colchix_os)  ${C_GRY}|${R} ${C_WHT}Host${R} : ${C_EM}${HOST_NOW}${R}
-    ${BG}                 ${R}      ${C_WHT}Kernel${R} : ${KERN_NOW}  ${C_GRY}|${R} ${C_WHT}RAM${R}: ${MEM_USED_MB}/${MEM_TOTAL_MB} MB  ${C_GRY}|${R} ${C_WHT}Key${R}: it
-
-${C_GRN}  ===========================================================================${R}
-  ${C_WHT}Appliance${R} : wifi-connect | fetch-model | use-model | start-llm | flash-to-ssd
-  ${C_WHT}Storage${R}   : rw-data / ro-data (/ & /data: RO, /ram: 384M) | export-ram
-  ${C_WHT}System${R}    : ssh-toggle <on|off> | set-keymap <it|us|--list> | colchix-splash
-  ${C_WHT}Dev Suite${R} : git | gcc / g++ / make / cmake / samu | python3 / pip / cython
-              tmux | nano | htop | rsync | sqlite3 | curl | jq | openssl
-${C_GRN}  ===========================================================================${R}
-"
-
-for cons in /dev/tty1 /dev/ttyS0; do
-    [ -w "$cons" ] && printf '%s\n' "$BANNER" > "$cons" 2>/dev/null || true
-done
+if [ -x /usr/bin/colchix-info ]; then
+    BANNER="$(/usr/bin/colchix-info 2>/dev/null || true)"
+    for cons in /dev/tty1 /dev/ttyS0; do
+        [ -w "$cons" ] && printf '%s\n' "$BANNER" > "$cons" 2>/dev/null || true
+    done
+fi
 
 # 8. Spawn interactive root shells on tty1 (laptop display) and ttyS0 (serial / QEMU)
 # PID 1 must never exit; use setsid -w -c so each console gets job control and waits cleanly.

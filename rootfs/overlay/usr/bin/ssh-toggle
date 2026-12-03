@@ -28,6 +28,7 @@ case "${1:-}" in
         fi
         /usr/sbin/sshd -f /etc/ssh/sshd_config
         echo "[ssh-toggle] sshd started on port 22."
+        echo "[ssh-toggle] Auth: run 'passwd' to set a session root password in RAM, or add keys to /data/ssh/authorized_keys."
         ip -4 addr show | grep 'inet ' | grep -v '127.0.0.1' || true
         ;;
     off|stop)

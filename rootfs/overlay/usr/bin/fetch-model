@@ -172,6 +172,18 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+if [ -f "$FINAL_FILE" ] && [ "${FORCE_DOWNLOAD:-0}" != "1" ]; then
+    EXIST_MAGIC="$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(4); print(d.hex())' "$FINAL_FILE" 2>/dev/null || true)"
+    if [ "$EXIST_MAGIC" = "47475546" ]; then
+        echo "[fetch-model] Valid GGUF already present at $FINAL_FILE — setting active.gguf (set FORCE_DOWNLOAD=1 to re-download)."
+        mount -o remount,rw,noatime /data
+        REMOUNTED_RW=1
+        ln -snf "$OUT_NAME" "$ACTIVE_LINK"
+        sync
+        exit 0
+    fi
+fi
+
 echo "[fetch-model] Remounting /data read-write..."
 mount -o remount,rw,noatime /data
 REMOUNTED_RW=1

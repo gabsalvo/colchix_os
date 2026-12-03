@@ -1,13 +1,15 @@
 #!/bin/sh
-# Connect to Wi-Fi using iwd (lazily started on demand) + dhcpcd
+# Colchix OS — Resilient Wi-Fi Manager (iwd primary + automatic wpa_supplicant fallback + dhcpcd)
 set -eu
 
 usage() {
     cat <<'EOF'
 Usage:
-  wifi-connect <SSID> [PASSPHRASE]    Connect to a Wi-Fi network via iwd + dhcpcd
-  wifi-connect --status               Show wireless station status and IP address
-  wifi-connect --disconnect           Disconnect active Wi-Fi station
+  wifi-connect <SSID> [PASSPHRASE]    Connect to WPA2/WPA3 or Open Wi-Fi + acquire DHCP & DNS
+  wifi-connect --scan                 Scan and list nearby Wi-Fi networks
+  wifi-connect --status               Show wireless connection status, IPv4, and DNS
+  wifi-connect --disconnect           Disconnect active Wi-Fi session
+  wifi-connect --check-daemons        Start and verify D-Bus + iwd registration (diagnostics/CI)
   wifi-connect --help                 Show this help message
 EOF
 }
@@ -19,36 +21,74 @@ case "${1:-}" in
         ;;
 esac
 
-ensure_daemons() {
-    # Ensure system D-Bus daemon is running (required by iwd/iwctl)
+ensure_machine_id_and_dirs() {
+    mkdir -p /ram/etc /ram/var/lib/dbus /ram/var/lib/iwd /ram/var/lib/dhcpcd /ram/var/log /ram/run/dbus
+    chmod 0700 /ram/var/lib/iwd /ram/var/lib/dhcpcd
+    chmod 0755 /ram/run/dbus
+    chown messagebus:messagebus /ram/run/dbus 2>/dev/null || true
+    chown dhcpcd:dhcpcd /ram/var/lib/dhcpcd 2>/dev/null || chown nobody:nobody /ram/var/lib/dhcpcd 2>/dev/null || true
+
+    # Guarantee valid 32-char lowercase hex UUID in /etc/machine-id & /var/lib/dbus/machine-id
+    CUR_MID="$(cat /ram/etc/machine-id 2>/dev/null || true)"
+    if ! printf '%s' "$CUR_MID" | grep -Eq '^[0-9a-f]{32}$'; then
+        if command -v dbus-uuidgen >/dev/null 2>&1; then
+            dbus-uuidgen > /ram/etc/machine-id 2>/dev/null || echo "c01c4184030000000000000000000001" > /ram/etc/machine-id
+        else
+            echo "c01c4184030000000000000000000001" > /ram/etc/machine-id
+        fi
+    fi
+    cp /ram/etc/machine-id /ram/var/lib/dbus/machine-id
+}
+
+start_iwd_stack() {
+    ensure_machine_id_and_dirs
+
+    # 1. Start system D-Bus daemon if not listening
     if [ ! -S /run/dbus/system_bus_socket ]; then
-        mkdir -p /run/dbus
+        rm -f /run/dbus/dbus.pid /run/dbus/pid 2>/dev/null || true
         dbus-daemon --system --fork
-        sleep 0.5
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S /run/dbus/system_bus_socket ] && break
+            sleep 0.2
+        done
+    fi
+    if [ ! -S /run/dbus/system_bus_socket ]; then
+        echo "[wifi-connect] WARNING: D-Bus system_bus_socket did not appear." >&2
+        return 1
     fi
 
-    # Ensure iwd daemon is running
-    if ! pidof iwd >/dev/null 2>&1; then
+    # 2. Ensure wpa_supplicant is not holding nl80211 before starting iwd
+    if pidof wpa_supplicant >/dev/null 2>&1; then
+        pkill -x wpa_supplicant 2>/dev/null || true
+        sleep 0.3
+    fi
+
+    # 3. Start iwd if not already running and registered on D-Bus
+    if ! iwctl adapter list >/dev/null 2>&1; then
+        pkill -x iwd 2>/dev/null || true
         IWD_BIN=""
-        for p in /usr/libexec/iwd /usr/sbin/iwd /usr/bin/iwd; do
+        for p in /usr/libexec/iwd /usr/sbin/iwd /sbin/iwd /usr/bin/iwd; do
             if [ -x "$p" ]; then
                 IWD_BIN="$p"
                 break
             fi
         done
         if [ -z "$IWD_BIN" ]; then
-            echo "[wifi-connect] ERROR: iwd binary not found!" >&2
-            exit 1
+            echo "[wifi-connect] WARNING: iwd binary not found." >&2
+            return 1
         fi
         "$IWD_BIN" >/ram/var/log/iwd.log 2>&1 &
-        # Wait up to 5 seconds for iwd D-Bus registration
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
-            if iwctl device list >/dev/null 2>&1; then
-                break
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if iwctl adapter list >/dev/null 2>&1; then
+                return 0
             fi
-            sleep 0.5
+            sleep 0.3
         done
+        echo "[wifi-connect] WARNING: iwd did not register net.connman.iwd on D-Bus:" >&2
+        tail -n 10 /ram/var/log/iwd.log >&2 2>/dev/null || true
+        return 1
     fi
+    return 0
 }
 
 detect_wifi_iface() {
@@ -61,44 +101,148 @@ detect_wifi_iface() {
     return 1
 }
 
-ensure_daemons
-
-IFACE="$(detect_wifi_iface || true)"
-if [ -z "$IFACE" ]; then
-    echo "[wifi-connect] ERROR: No wireless interface detected (check hardware Wi-Fi kill switch / iwlwifi)." >&2
+if [ "$1" = "--check-daemons" ]; then
+    if start_iwd_stack; then
+        echo "[wifi-connect] D-Bus and iwd (net.connman.iwd) are active and responding."
+        exit 0
+    fi
     exit 1
 fi
 
+# Unblock soft RFKill switches before touching wireless interfaces
+rfkill unblock wifi 2>/dev/null || rfkill unblock all 2>/dev/null || true
+
+IFACE="$(detect_wifi_iface || true)"
+if [ -z "$IFACE" ]; then
+    echo "[wifi-connect] ERROR: No wireless interface detected (check hardware Wi-Fi kill switch or 'dmesg | grep -i iwlwifi')." >&2
+    exit 1
+fi
+ip link set "$IFACE" up 2>/dev/null || true
+
 case "$1" in
     --status)
-        iwctl station "$IFACE" show || true
+        if pidof wpa_supplicant >/dev/null 2>&1 && command -v wpa_cli >/dev/null 2>&1; then
+            wpa_cli -i "$IFACE" status || true
+        elif start_iwd_stack; then
+            iwctl station "$IFACE" show || true
+        fi
         ip -4 addr show dev "$IFACE" || true
+        grep '^nameserver' /etc/resolv.conf 2>/dev/null || true
         exit 0
         ;;
     --disconnect)
-        iwctl station "$IFACE" disconnect || true
+        if pidof iwd >/dev/null 2>&1; then
+            iwctl station "$IFACE" disconnect 2>/dev/null || true
+        fi
+        pkill -x wpa_supplicant 2>/dev/null || true
         dhcpcd -k "$IFACE" 2>/dev/null || true
         echo "[wifi-connect] Disconnected $IFACE."
         exit 0
+        ;;
+    --scan)
+        if start_iwd_stack; then
+            iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
+            iwctl station "$IFACE" scan >/dev/null 2>&1 || true
+            sleep 3
+            iwctl station "$IFACE" get-networks
+            exit 0
+        elif command -v iw >/dev/null 2>&1; then
+            iw dev "$IFACE" scan | grep -E 'SSID:|signal:' || true
+            exit 0
+        fi
+        echo "[wifi-connect] ERROR: Unable to scan networks." >&2
+        exit 1
         ;;
 esac
 
 SSID="$1"
 PASS="${2:-}"
 
-echo "[wifi-connect] Bringing up $IFACE and scanning for '$SSID'..."
-iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
-iwctl station "$IFACE" scan >/dev/null 2>&1 || true
-sleep 2
+connect_via_iwd() {
+    start_iwd_stack || return 1
+    echo "[wifi-connect] Scanning on $IFACE (iwd) for '$SSID'..."
+    iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
+    iwctl station "$IFACE" scan >/dev/null 2>&1 || true
 
-if [ -n "$PASS" ]; then
-    iwctl --passphrase "$PASS" station "$IFACE" connect "$SSID"
-else
-    iwctl station "$IFACE" connect "$SSID"
+    # Poll up to 6s so 5 GHz / DFS channels finish populating before connect
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if iwctl station "$IFACE" get-networks 2>/dev/null | grep -Fq "$SSID"; then
+            break
+        fi
+        sleep 0.5
+    done
+
+    if [ -n "$PASS" ]; then
+        iwctl --passphrase "$PASS" station "$IFACE" connect "$SSID"
+    else
+        iwctl station "$IFACE" connect "$SSID"
+    fi
+}
+
+connect_via_wpa_supplicant() {
+    WPA_BIN="$(command -v wpa_supplicant 2>/dev/null || true)"
+    if [ -z "$WPA_BIN" ]; then
+        echo "[wifi-connect] ERROR: wpa_supplicant fallback binary not installed." >&2
+        return 1
+    fi
+    echo "[wifi-connect] Connecting on $IFACE via wpa_supplicant fallback for '$SSID'..."
+    pkill -x iwd 2>/dev/null || true
+    pkill -x wpa_supplicant 2>/dev/null || true
+    rm -rf /ram/run/wpa_supplicant
+    sleep 0.3
+
+    WPA_CONF="/ram/run/wpa_supplicant.conf"
+    python3 - "$SSID" "$PASS" "$WPA_CONF" <<'PYEOF'
+import os, sys
+ssid, psk, dst = sys.argv[1], sys.argv[2], sys.argv[3]
+esc_ssid = ssid.replace("\\", "\\\\").replace('"', '\\"')
+lines = [
+    "ctrl_interface=/ram/run/wpa_supplicant",
+    "update_config=0",
+    "network={",
+    f'    ssid="{esc_ssid}"',
+    "    scan_ssid=1",
+]
+if psk:
+    esc_psk = psk.replace("\\", "\\\\").replace('"', '\\"')
+    lines += [
+        "    key_mgmt=WPA-PSK SAE",
+        f'    psk="{esc_psk}"',
+        "    ieee80211w=1",
+    ]
+else:
+    lines.append("    key_mgmt=NONE")
+lines.append("}")
+with open(dst, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(dst, 0o600)
+PYEOF
+
+    "$WPA_BIN" -B -i "$IFACE" -c "$WPA_CONF" >/ram/var/log/wpa_supplicant.log 2>&1
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        if wpa_cli -p /ram/run/wpa_supplicant -i "$IFACE" status 2>/dev/null | grep -q '^wpa_state=COMPLETED'; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    echo "[wifi-connect] ERROR: wpa_supplicant timed out waiting for association:" >&2
+    tail -n 12 /ram/var/log/wpa_supplicant.log >&2 2>/dev/null || true
+    return 1
+}
+
+if ! connect_via_iwd; then
+    echo "[wifi-connect] iwd association did not complete; switching to wpa_supplicant..." >&2
+    connect_via_wpa_supplicant
 fi
 
-echo "[wifi-connect] Requesting DHCP lease on $IFACE..."
-dhcpcd -4 -t 20 "$IFACE"
+echo "[wifi-connect] Requesting IPv4 DHCP lease on $IFACE..."
+dhcpcd -x "$IFACE" >/dev/null 2>&1 || true
+dhcpcd -4 -t 25 "$IFACE"
 
-echo "[wifi-connect] Connected!"
-ip -4 addr show dev "$IFACE" | grep inet || true
+if ! grep -q '^nameserver' /ram/etc/resolv.conf 2>/dev/null; then
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /ram/etc/resolv.conf
+fi
+
+echo "[wifi-connect] Connected to '$SSID' on $IFACE!"
+ip -4 addr show dev "$IFACE" | grep 'inet ' || true
+grep '^nameserver' /etc/resolv.conf 2>/dev/null | head -n 2 || true

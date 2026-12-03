@@ -1,5 +1,5 @@
 #!/bin/sh
-# Switch /data/models/active.gguf to any installed GGUF model and keep /data read-only.
+# Switch /data/models/active.gguf to any installed GGUF model (or preset alias) and keep /data read-only.
 set -eu
 
 MODELS_DIR="/data/models"
@@ -7,9 +7,12 @@ MODELS_DIR="/data/models"
 usage() {
     cat <<'EOF'
 Usage:
-  use-model                  List installed GGUF models and active selection
-  use-model <filename.gguf>  Point /data/models/active.gguf to <filename.gguf>
-  use-model --help           Show this help message
+  use-model                        List installed GGUF models and active selection
+  use-model <filename|preset>      Point /data/models/active.gguf to <filename.gguf> or preset alias
+  use-model --help                 Show this help message
+
+Preset aliases accepted:
+  flint40b, qwen36-35b, qwen38-27b, qwen38-27b-heretic, gemma4-12b
 EOF
 }
 
@@ -28,7 +31,16 @@ case "${1:-}" in
         ;;
 esac
 
-TARGET="$(basename "$1")"
+case "$1" in
+    flint40b)           TARGET="flint-40b-a2.5b-abliterated-12g.gguf" ;;
+    qwen36-35b)         TARGET="qwen3.6-35b-a3b-uncensored-iq2_m.gguf" ;;
+    qwen38-27b)         TARGET="qwen3.8-27b-uncensored-q3_k_m.gguf" ;;
+    qwen38-27b-heretic) TARGET="qwen3.8-27b-heretic-rvn-q3_k_m.gguf" ;;
+    gemma4-12b)         TARGET="gemma4-12b-qat-uncensored-q4_k_m.gguf" ;;
+    *.gguf)             TARGET="$(basename "$1")" ;;
+    *)                  TARGET="$(basename "$1").gguf" ;;
+esac
+
 if [ ! -f "$MODELS_DIR/$TARGET" ]; then
     echo "[use-model] ERROR: Model not found: $MODELS_DIR/$TARGET" >&2
     ls -lh "$MODELS_DIR"/*.gguf 2>/dev/null || true

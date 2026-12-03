@@ -11,5 +11,8 @@ case "${1:-}" in
 esac
 
 sync
-mount -o remount,ro,noatime /data
+if ! mount -o remount,ro,noatime /data; then
+    echo "[ro-data] ERROR: /data is currently busy (cd out of /data and close open files on /data, then retry)." >&2
+    exit 1
+fi
 echo "[ro-data] /data synced and remounted READ-ONLY."

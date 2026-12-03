@@ -78,6 +78,7 @@ docker run --rm \
             openssh-client \
             openssh-keygen \
             iwd \
+            wpa_supplicant \
             dbus \
             dhcpcd \
             util-linux \
@@ -85,6 +86,16 @@ docker run --rm \
             sfdisk \
             e2fsprogs \
             e2fsprogs-extra
+
+        # Guarantee privilege-separation system users/groups exist inside /rootfs
+        chroot /rootfs /bin/sh -eu -c '\''
+            grep -q "^messagebus:" /etc/group  || addgroup -S messagebus
+            grep -q "^messagebus:" /etc/passwd || adduser -S -D -H -h /run/dbus -s /sbin/nologin -G messagebus messagebus
+            grep -q "^sshd:" /etc/group        || addgroup -S sshd
+            grep -q "^sshd:" /etc/passwd       || adduser -S -D -H -h /var/empty -s /sbin/nologin -G sshd sshd
+            grep -q "^dhcpcd:" /etc/group      || addgroup -S dhcpcd
+            grep -q "^dhcpcd:" /etc/passwd     || adduser -S -D -H -h /var/lib/dhcpcd -s /sbin/nologin -G dhcpcd dhcpcd
+        '\''
 
         # Generate CA bundle while /tmp still exists inside /rootfs
         chroot /rootfs /usr/sbin/update-ca-certificates 2>/dev/null || true
@@ -104,8 +115,10 @@ docker run --rm \
             /rootfs/etc/fstab \
             /rootfs/etc/hosts \
             /rootfs/etc/hostname \
+            /rootfs/etc/dhcpcd.exit-hook \
             /rootfs/etc/iwd \
             /rootfs/etc/ssh \
+            /rootfs/usr/bin/colchix-info \
             /rootfs/usr/bin/rw-data \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \
@@ -118,9 +131,11 @@ docker run --rm \
             /rootfs/usr/bin/set-keymap
 
         # Enforce executable permissions on init, tuning script, and all helper CLIs
+        chmod 0644 /rootfs/etc/dhcpcd.exit-hook
         chmod 0755 \
             /rootfs/sbin/init \
             /rootfs/usr/local/sbin/skylake-tune.sh \
+            /rootfs/usr/bin/colchix-info \
             /rootfs/usr/bin/rw-data \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \
@@ -131,6 +146,7 @@ docker run --rm \
             /rootfs/usr/bin/flash-to-ssd \
             /rootfs/usr/bin/ssh-toggle \
             /rootfs/usr/bin/set-keymap
+        ln -snf colchix-info /rootfs/usr/bin/colchix
 
         # Strip apk cache/docs/manpages to keep ROOT_RO lean
         rm -rf \
@@ -138,6 +154,10 @@ docker run --rm \
             /rootfs/usr/share/doc \
             /rootfs/usr/share/info \
             /rootfs/var/cache/apk/*
+
+        # Preserve read-only shadow template so /etc/shadow -> /ram/etc/shadow lets 'passwd' work in RAM
+        cp /rootfs/etc/shadow /rootfs/etc/shadow.ro
+        chmod 0640 /rootfs/etc/shadow.ro
 
         # Replace writable directories/files with symlinks into 384M tmpfs /ram
         rm -rf \
@@ -147,6 +167,7 @@ docker run --rm \
             /rootfs/root \
             /rootfs/etc/resolv.conf \
             /rootfs/etc/machine-id \
+            /rootfs/etc/shadow \
             /rootfs/etc/mtab
 
         ln -snf /ram/tmp /rootfs/tmp
@@ -155,6 +176,7 @@ docker run --rm \
         ln -snf /ram/root /rootfs/root
         ln -snf /ram/etc/resolv.conf /rootfs/etc/resolv.conf
         ln -snf /ram/etc/machine-id /rootfs/etc/machine-id
+        ln -snf /ram/etc/shadow /rootfs/etc/shadow
         ln -snf /proc/mounts /rootfs/etc/mtab
 
         # Ensure essential mountpoints exist and have root:root ownership
@@ -188,6 +210,8 @@ docker run --rm \
             /usr/bin/openssl \
             /usr/sbin/sshd \
             /usr/bin/iwctl \
+            /usr/sbin/wpa_supplicant \
+            /usr/bin/colchix \
             /sbin/dhcpcd \
             /usr/bin/taskset \
             /sbin/blkid \

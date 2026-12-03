@@ -91,7 +91,8 @@ cmd = [
     "-serial", "stdio",
     "-no-reboot",
     "-snapshot",
-    "-nic", "none",
+    "-device", "e1000e,netdev=net0",
+    "-netdev", "user,id=net0",
     "-drive", f"file={img},format=raw,if=ide,index=0",
     "-drive", f"file={test_ssd},format=raw,if=ide,index=1",
 ]
@@ -335,33 +336,96 @@ try:
     assert rc == 0 and "COLCHIX_PY_NATIVE_OK" in pyc_out, f"Live Cython native compile test failed (rc={rc}): {pyc_out}"
     print("[qemu-verify] PASS [4/6]: llama.cpp, splash, git, C/C++ compiler, and Cython Python-to-native compiler verified!", flush=True)
 
-    # 5. Assert helper CLIs --help exit 0
-    print("[qemu-verify] [5/6] Verifying helper CLI --help commands...", flush=True)
-    for cli in ("fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
+    # 5. Live functional verification of all daemons & helper CLIs (not just --help!)
+    print("[qemu-verify] [5/6] Running live functional tests for colchix, D-Bus+iwd, dhcpcd+DNS, sshd+passwd, rw/ro-data, use-model, and set-keymap...", flush=True)
+    for cli in ("colchix", "colchix-info", "fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
         rc, out = run_cmd(f"{cli} --help")
         assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
-    rc, it_map = run_cmd("test -r /usr/share/bkeymaps/it/it.bmap.gz")
-    assert rc == 0, "Italian keymap /usr/share/bkeymaps/it/it.bmap.gz missing"
+
+    # Verify 'colchix' command prints ASCII banner + quote + telemetry
+    rc, banner_out = run_cmd("colchix")
+    assert rc == 0 and "Where no question can't go unanswered" in banner_out and "themis" in banner_out, (
+        f"colchix banner output invalid (rc={rc}): {banner_out}"
+    )
+
+    # Verify /etc/machine-id is strict 32-char lowercase hex
+    rc, mid_out = run_cmd("cat /etc/machine-id")
+    assert rc == 0 and re.fullmatch(r"[0-9a-f]{32}", mid_out.strip() or ""), (
+        f"Invalid /etc/machine-id (must be 32 hex chars): '{mid_out}'"
+    )
+
+    # Verify Intel e1000e eth0 acquired DHCP IPv4 and populated /etc/resolv.conf
+    rc, net_out = run_cmd(
+        "for _ in 1 2 3 4 5 6 7 8 9 10; do "
+        "ip -4 addr show dev eth0 | grep -q 'inet ' && grep -q '^nameserver' /etc/resolv.conf && break; "
+        "sleep 1; done; "
+        "ip -4 addr show dev eth0 && cat /etc/resolv.conf"
+    )
+    assert rc == 0 and "inet 10.0.2." in net_out and "nameserver" in net_out, (
+        f"eth0 dhcpcd / resolv.conf check failed (rc={rc}): {net_out}"
+    )
+
+    # Verify D-Bus + iwd start cleanly on our custom kernel (check_crypto passes & net.connman.iwd registers!)
+    rc, iwd_out = run_cmd(
+        "wifi-connect --check-daemons && iwctl adapter list && wpa_supplicant -v | head -n1"
+    )
+    assert rc == 0 and "net.connman.iwd" in iwd_out, (
+        f"D-Bus + iwd daemon check failed (rc={rc}): {iwd_out}"
+    )
+
+    # Verify ssh-toggle on/status/off AND ephemeral 'passwd' in /ram/etc/shadow
+    rc, ssh_out = run_cmd(
+        "printf 'Clx9#Thm26!\\nClx9#Thm26!\\n' | passwd root && "
+        "ssh-toggle on && ssh-toggle status | grep -q 'RUNNING' && "
+        "ssh-toggle off && ssh-toggle status | grep -q 'STOPPED'"
+    )
+    assert rc == 0, f"ssh-toggle / passwd live test failed (rc={rc}): {ssh_out}"
+
+    # Verify rw-data -> write mock GGUF -> ro-data -> use-model -> fetch-model skip-existing -> cleanup
+    rc, model_flow = run_cmd(
+        "rw-data && "
+        "python3 -c 'open(\"/data/models/flint-40b-a2.5b-abliterated-12g.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00\")' && "
+        "ro-data && "
+        "use-model flint40b && "
+        "use-model | grep -q 'Active: flint-40b-a2.5b-abliterated-12g.gguf' && "
+        "fetch-model --preset flint40b && "
+        "rw-data && rm -f /data/models/flint-40b-a2.5b-abliterated-12g.gguf /data/models/active.gguf && ro-data && "
+        "grep ' /data ' /proc/mounts | grep -q 'ro,'"
+    )
+    assert rc == 0, f"rw-data / use-model / fetch-model live flow failed (rc={rc}): {model_flow}"
+
+    # Verify keymap listing & Italian map presence
+    rc, km_out = run_cmd("test -r /usr/share/bkeymaps/it/it.bmap.gz && set-keymap --list | grep -qx 'it'")
+    assert rc == 0, f"set-keymap --list check failed: {km_out}"
+
     rc, presets_out = run_cmd("fetch-model --list-presets")
     assert rc == 0 and "flint40b" in presets_out and "gemma4-12b" in presets_out, f"fetch-model --list-presets failed: {presets_out}"
-    print("[qemu-verify] PASS [5/6]: All helper CLIs and model presets exited 0!", flush=True)
+    print("[qemu-verify] PASS [5/6]: colchix, D-Bus+iwd, dhcpcd+DNS, sshd+passwd, rw/ro-data, and use-model all verified live!", flush=True)
 
-    # 6. End-to-end flash-to-ssd verification on virtual 1536 MiB target SSD (/dev/sdb)
-    print("[qemu-verify] [6/6] Running end-to-end flash-to-ssd test on /dev/sdb (BusyBox dd + sfdisk + resize2fs)...", flush=True)
+    # 6. End-to-end flash-to-ssd + export-ram verification on virtual 1536 MiB target SSD (/dev/sdb)
+    print("[qemu-verify] [6/6] Running end-to-end flash-to-ssd & export-ram test on /dev/sdb...", flush=True)
     rc, flash_out = run_cmd("printf 'YES\\n' | flash-to-ssd --force-hardware /dev/sdb", timeout=180)
     assert rc == 0, f"flash-to-ssd failed (rc={rc}): {flash_out}"
     assert "SUCCESS!" in flash_out, f"flash-to-ssd missing SUCCESS marker: {flash_out}"
 
+    rc, exp_out = run_cmd(
+        "echo 'colchix-export-ok' > /ram/out/verify.txt && "
+        "export-ram /dev/sdb3 && "
+        "rm -f /ram/out/verify.txt"
+    )
+    assert rc == 0, f"export-ram live test failed (rc={rc}): {exp_out}"
+
     rc, verify_p3 = run_cmd(
         "mkdir -p /ram/mnt/verify-ssd && mount -t ext4 -o ro /dev/sdb3 /ram/mnt/verify-ssd && "
         "test -d /ram/mnt/verify-ssd/models && test -f /ram/mnt/verify-ssd/README.txt && "
+        "grep -q 'colchix-export-ok' /ram/mnt/verify-ssd/themis-out-*/verify.txt && "
         "df -Pk /ram/mnt/verify-ssd | awk 'END {print int($2 / 1024)}' && "
         "umount /ram/mnt/verify-ssd"
     )
-    assert rc == 0, f"Expanded /dev/sdb3 mount/content check failed (rc={rc}): {verify_p3}"
+    assert rc == 0, f"Expanded /dev/sdb3 + export-ram content check failed (rc={rc}): {verify_p3}"
     expanded_mib = int(verify_p3.strip().splitlines()[-1])
     assert expanded_mib > 300, f"Expected /dev/sdb3 ext4 to expand > 300 MiB, got {expanded_mib} MiB"
-    print(f"[qemu-verify] PASS [6/6]: flash-to-ssd cloned & expanded /dev/sdb3 cleanly to {expanded_mib} MiB!", flush=True)
+    print(f"[qemu-verify] PASS [6/6]: flash-to-ssd + export-ram verified end-to-end (/dev/sdb3 expanded to {expanded_mib} MiB)!", flush=True)
 
     # Clean shutdown
     proc.stdin.write(b"poweroff -f\n")

@@ -45,10 +45,11 @@ if [ -z "$MAP_FILE" ]; then
     exit 1
 fi
 
-if [ ! -c /dev/tty1 ]; then
-    echo "[set-keymap] ERROR: /dev/tty1 virtual console not available." >&2
-    exit 1
+if [ -c /dev/tty1 ]; then
+    zcat "$MAP_FILE" | loadkmap >/dev/tty1
+else
+    zcat "$MAP_FILE" | loadkmap
 fi
-
-zcat "$MAP_FILE" | loadkmap >/dev/tty1
+mkdir -p /ram/run
+echo "$LAYOUT" > /ram/run/keymap
 echo "[set-keymap] Loaded console keymap: $LAYOUT ($MAP_FILE)"

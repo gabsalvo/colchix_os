@@ -70,17 +70,24 @@ done
 
 if [ ! -r "$MODEL" ]; then
     echo "[start-llm] ERROR: Model file not found or unreadable: $MODEL" >&2
-    echo "[start-llm] Download a GGUF model first, e.g.:" >&2
-    echo "  fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf" >&2
+    echo "[start-llm] Download a preset GGUF model first, e.g.:" >&2
+    echo "  fetch-model --list-presets" >&2
+    echo "  fetch-model --preset flint40b" >&2
     exit 1
 fi
 
-echo "[start-llm] Launching Skylake llama-server on http://${HOST}:${PORT} (ctx=${CTX}, model=${MODEL})"
-exec taskset -c 0-3 /usr/local/bin/llama-server \
+NPROC="$(nproc 2>/dev/null || echo 4)"
+[ "$NPROC" -lt 1 ] && NPROC=2
+MAX_CPU="$((NPROC - 1))"
+GEN_THREADS=2
+[ "$NPROC" -lt 2 ] && GEN_THREADS=1
+
+echo "[start-llm] Launching Skylake llama-server on http://${HOST}:${PORT} (cpus=0-${MAX_CPU}, ctx=${CTX}, model=${MODEL})"
+exec taskset -c "0-${MAX_CPU}" /usr/local/bin/llama-server \
     --model "$MODEL" \
     --host "$HOST" --port "$PORT" \
-    --threads 2 \
-    --threads-batch 4 \
+    --threads "$GEN_THREADS" \
+    --threads-batch "$NPROC" \
     --ctx-size "$CTX" \
     --cache-type-k q8_0 \
     --cache-type-v q4_0 \
