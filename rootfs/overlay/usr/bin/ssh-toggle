@@ -1,0 +1,58 @@
+#!/bin/sh
+# Optional ephemeral OpenSSH server toggle (keys stored in /ram/etc/ssh, zero disk writes)
+set -eu
+
+PIDFILE="/ram/run/sshd.pid"
+HOSTKEY="/ram/etc/ssh/ssh_host_ed25519_key"
+
+usage() {
+    cat <<'EOF'
+Usage: ssh-toggle <on|off|status>
+
+Starts or stops an optional ephemeral OpenSSH server with host keys generated in /ram/etc/ssh.
+Add your public key to /data/ssh/authorized_keys (via rw-data) or set a temporary root password with 'passwd'.
+EOF
+}
+
+case "${1:-}" in
+    on|start)
+        mkdir -p /ram/etc/ssh /ram/var/empty /ram/run
+        chmod 0755 /ram/var/empty
+        if [ ! -f "$HOSTKEY" ]; then
+            echo "[ssh-toggle] Generating ephemeral ed25519 host key in /ram/etc/ssh..."
+            ssh-keygen -t ed25519 -f "$HOSTKEY" -N "" -q
+        fi
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "[ssh-toggle] sshd is already running (PID $(cat "$PIDFILE"))."
+            exit 0
+        fi
+        /usr/sbin/sshd -f /etc/ssh/sshd_config
+        echo "[ssh-toggle] sshd started on port 22."
+        ip -4 addr show | grep 'inet ' | grep -v '127.0.0.1' || true
+        ;;
+    off|stop)
+        if [ -f "$PIDFILE" ]; then
+            kill "$(cat "$PIDFILE")" 2>/dev/null || true
+            rm -f "$PIDFILE"
+            echo "[ssh-toggle] sshd stopped."
+        else
+            pkill sshd 2>/dev/null || true
+            echo "[ssh-toggle] sshd is not running."
+        fi
+        ;;
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "[ssh-toggle] sshd RUNNING (PID $(cat "$PIDFILE"))."
+        else
+            echo "[ssh-toggle] sshd STOPPED."
+        fi
+        ;;
+    ""|-h|--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+esac

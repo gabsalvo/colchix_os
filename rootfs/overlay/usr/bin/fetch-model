@@ -1,0 +1,148 @@
+#!/bin/sh
+# Resumable Hugging Face / HTTP GGUF downloader with magic-byte validation
+# Automatically toggles /data read-write -> downloads -> validates GGUF -> updates active.gguf -> remounts read-only.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage:
+  fetch-model <hf_repo> <filename> [output_name]
+  fetch-model <direct_url> [output_name]
+  fetch-model --help
+
+Examples:
+  fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf
+  fetch-model Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf qwen7b.gguf
+  fetch-model https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+
+Environment:
+  HF_TOKEN   Optional Hugging Face access token for gated repositories.
+EOF
+}
+
+case "${1:-}" in
+    ""|-h|--help)
+        usage
+        exit 0
+        ;;
+esac
+
+ARG1="$1"
+ARG2="${2:-}"
+ARG3="${3:-}"
+
+case "$ARG1" in
+    http://*|https://*)
+        URL="$ARG1"
+        if [ -n "$ARG3" ]; then
+            OUT_NAME="$ARG3"
+        elif [ -n "$ARG2" ]; then
+            OUT_NAME="$ARG2"
+        else
+            OUT_NAME="$(basename "${URL%%\?*}")"
+        fi
+        ;;
+    *)
+        if [ -z "$ARG2" ]; then
+            echo "[fetch-model] ERROR: When specifying a Hugging Face repo (<org>/<repo>), <filename> is required." >&2
+            usage >&2
+            exit 1
+        fi
+        REPO="$ARG1"
+        FILE="$ARG2"
+        URL="https://huggingface.co/${REPO}/resolve/main/${FILE}"
+        OUT_NAME="${ARG3:-$(basename "$FILE")}"
+        ;;
+esac
+
+# Sanitize output filename to stay inside /data/models
+OUT_NAME="$(basename "$OUT_NAME")"
+if [ -z "$OUT_NAME" ] || [ "$OUT_NAME" = "." ] || [ "$OUT_NAME" = ".." ]; then
+    echo "[fetch-model] ERROR: Invalid output filename." >&2
+    exit 1
+fi
+
+MODELS_DIR="/data/models"
+PART_FILE="${MODELS_DIR}/${OUT_NAME}.part"
+FINAL_FILE="${MODELS_DIR}/${OUT_NAME}"
+ACTIVE_LINK="${MODELS_DIR}/active.gguf"
+
+REMOUNTED_RW=0
+cleanup() {
+    if [ "$REMOUNTED_RW" -eq 1 ]; then
+        sync || true
+        mount -o remount,ro,noatime /data 2>/dev/null || true
+        echo "[fetch-model] /data remounted READ-ONLY."
+    fi
+}
+trap cleanup EXIT INT TERM
+
+echo "[fetch-model] Remounting /data read-write..."
+mount -o remount,rw,noatime /data
+REMOUNTED_RW=1
+mkdir -p "$MODELS_DIR"
+
+echo "[fetch-model] Source : $URL"
+echo "[fetch-model] Target : $FINAL_FILE"
+
+if command -v curl >/dev/null 2>&1; then
+    if [ -n "${HF_TOKEN:-}" ]; then
+        curl -fL -C - --retry 3 --retry-delay 5 --progress-bar \
+            -H "Authorization: Bearer ${HF_TOKEN}" \
+            -o "$PART_FILE" "$URL"
+    else
+        curl -fL -C - --retry 3 --retry-delay 5 --progress-bar \
+            -o "$PART_FILE" "$URL"
+    fi
+elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$URL" "$PART_FILE" <<'PYEOF'
+import os, sys, urllib.request
+
+url, dst = sys.argv[1], sys.argv[2]
+existing = os.path.getsize(dst) if os.path.exists(dst) else 0
+headers = {"User-Agent": "skylake-llm-840g3/1.0"}
+if os.environ.get("HF_TOKEN"):
+    headers["Authorization"] = f"Bearer {os.environ['HF_TOKEN']}"
+if existing > 0:
+    headers["Range"] = f"bytes={existing}-"
+
+req = urllib.request.Request(url, headers=headers)
+with urllib.request.urlopen(req) as resp:
+    mode = "ab" if (existing > 0 and resp.status == 206) else "wb"
+    if mode == "wb":
+        existing = 0
+    total = int(resp.headers.get("Content-Length", "0")) + existing
+    downloaded = existing
+    with open(dst, mode) as out:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            downloaded += len(chunk)
+            if total > 0:
+                pct = downloaded * 100.0 / total
+                print(f"\r[fetch-model] {downloaded / 1048576:.1f} / {total / 1048576:.1f} MiB ({pct:.1f}%)", end="", flush=True)
+    print()
+PYEOF
+else
+    echo "[fetch-model] ERROR: Neither curl nor python3 is available!" >&2
+    exit 1
+fi
+
+echo "[fetch-model] Verifying GGUF magic header (47 47 55 46)..."
+MAGIC_HEX="$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(4); print(d.hex())' "$PART_FILE" 2>/dev/null || true)"
+if [ "$MAGIC_HEX" != "47475546" ]; then
+    echo "[fetch-model] ERROR: Invalid GGUF magic bytes (got '${MAGIC_HEX:-empty}', expected '47475546')!" >&2
+    echo "[fetch-model] Check URL, filename, or HF_TOKEN (for gated models). Keeping partial file: $PART_FILE" >&2
+    exit 1
+fi
+
+mv -f "$PART_FILE" "$FINAL_FILE"
+ln -snf "$OUT_NAME" "$ACTIVE_LINK"
+sync
+
+SIZE_MB="$(du -m "$FINAL_FILE" | cut -f1)"
+echo "[fetch-model] Verified GGUF ($SIZE_MB MiB) -> $FINAL_FILE"
+echo "[fetch-model] Updated active symlink: $ACTIVE_LINK -> $OUT_NAME"
+echo "[fetch-model] Ready! Launch inference with: start-llm"

@@ -1,0 +1,141 @@
+#!/bin/sh
+# SKYLAKE-LLM-840G3 — Install Appliance from Boot USB onto Internal HP EliteBook 840 G3 SSD
+# Clones all 3 GPT partitions and automatically expands Part 3 (USER_DATA) to fill the entire SSD.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: flash-to-ssd [--force-hardware] <target_block_device>
+
+Example:
+  flash-to-ssd /dev/sda
+  flash-to-ssd /dev/nvme0n1
+
+Verifies DMI product name matches 'HP EliteBook 840 G3', asks for explicit confirmation,
+clones all 3 GPT partitions (ESP, ROOT_RO, USER_DATA) from the boot medium to <target_block_device>,
+and expands Partition 3 (USER_DATA) to fill all remaining SSD capacity (~248 GB).
+EOF
+}
+
+FORCE_HW=0
+TARGET=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --force-hardware)
+            FORCE_HW=1
+            shift
+            ;;
+        *)
+            TARGET="$1"
+            shift
+            ;;
+    esac
+done
+
+if [ -z "$TARGET" ]; then
+    usage >&2
+    exit 1
+fi
+
+# 1. Verify target hardware via DMI product_name
+PRODUCT_NAME="$(cat /sys/class/dmi/id/product_name 2>/dev/null || echo 'Unknown')"
+echo "[flash-to-ssd] Detected DMI product_name: $PRODUCT_NAME"
+case "$PRODUCT_NAME" in
+    *"HP EliteBook 840 G3"*)
+        echo "[flash-to-ssd] Hardware check PASSED (HP EliteBook 840 G3)."
+        ;;
+    *)
+        if [ "$FORCE_HW" -ne 1 ]; then
+            echo "[flash-to-ssd] ERROR: Expected 'HP EliteBook 840 G3' in /sys/class/dmi/id/product_name." >&2
+            echo "[flash-to-ssd] Refusing to flash unknown hardware. Pass --force-hardware to override." >&2
+            exit 1
+        fi
+        echo "[flash-to-ssd] WARNING: Hardware check overridden via --force-hardware."
+        ;;
+esac
+
+# 2. Validate target block device and ensure it is NOT the current boot medium
+if [ ! -b "$TARGET" ]; then
+    echo "[flash-to-ssd] ERROR: Target is not a block device: $TARGET" >&2
+    exit 1
+fi
+
+ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+if [ -z "$ROOT_PART" ]; then
+    echo "[flash-to-ssd] ERROR: Unable to locate active ROOT_RO boot partition." >&2
+    exit 1
+fi
+SRC_PKNAME="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+SRC_DISK="/dev/${SRC_PKNAME}"
+
+if [ ! -b "$SRC_DISK" ]; then
+    echo "[flash-to-ssd] ERROR: Unable to determine source boot disk from $ROOT_PART." >&2
+    exit 1
+fi
+
+TARGET_REAL="$(readlink -f "$TARGET")"
+SRC_REAL="$(readlink -f "$SRC_DISK")"
+if [ "$TARGET_REAL" = "$SRC_REAL" ]; then
+    echo "[flash-to-ssd] ERROR: Target ($TARGET_REAL) is the active boot disk! Refusing to overwrite self." >&2
+    exit 1
+fi
+
+# Compute exact bytes to clone (through end of Partition 3, minimum 1284 MiB)
+echo ""
+echo "Source Boot Disk : $SRC_REAL ($(lsblk -dn -o SIZE,MODEL "$SRC_REAL" 2>/dev/null || true))"
+echo "Target SSD Disk  : $TARGET_REAL ($(lsblk -dn -o SIZE,MODEL "$TARGET_REAL" 2>/dev/null || true))"
+echo ""
+echo "WARNING: ALL EXISTING DATA ON $TARGET_REAL WILL BE PERMANENTLY ERASED!"
+printf "Type 'YES' to proceed: "
+read -r CONFIRM
+if [ "$CONFIRM" != "YES" ]; then
+    echo "[flash-to-ssd] Aborted."
+    exit 1
+fi
+
+# Unmount any mounted partitions on target if present
+for p in "${TARGET_REAL}"*; do
+    [ "$p" = "$TARGET_REAL" ] && continue
+    umount "$p" 2>/dev/null || true
+done
+
+# 3. Clone GPT + ESP + ROOT_RO + USER_DATA stub (1284 MiB covers the 1282 MiB appliance image)
+echo "[flash-to-ssd] Cloning appliance partitions from $SRC_REAL -> $TARGET_REAL ..."
+dd if="$SRC_REAL" of="$TARGET_REAL" bs=4M count=321 conv=fsync status=progress
+sync
+
+# 4. Relocate backup GPT header to the true end of the SSD and expand Partition 3 (USER_DATA)
+echo "[flash-to-ssd] Relocating backup GPT header to end of $TARGET_REAL ..."
+sfdisk --dump "$TARGET_REAL" | sed '/^last-lba:/d' | sfdisk --force --no-reread "$TARGET_REAL" >/dev/null
+
+echo "[flash-to-ssd] Expanding Partition 3 (USER_DATA) to fill remaining SSD space..."
+echo ", +" | sfdisk -N 3 --force --no-reread "$TARGET_REAL" >/dev/null
+
+blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev/null || true
+sleep 2
+
+case "$TARGET_REAL" in
+    *[0-9]) TARGET_P3="${TARGET_REAL}p3" ;;
+    *)      TARGET_P3="${TARGET_REAL}3" ;;
+esac
+
+if [ ! -b "$TARGET_P3" ]; then
+    echo "[flash-to-ssd] ERROR: Expanded partition node $TARGET_P3 did not appear!" >&2
+    exit 1
+fi
+
+echo "[flash-to-ssd] Checking and resizing ext4 filesystem on $TARGET_P3 ..."
+e2fsck -fy "$TARGET_P3" || [ "$?" -eq 1 ]
+resize2fs "$TARGET_P3"
+sync
+
+echo ""
+echo "[flash-to-ssd] SUCCESS! SKYLAKE-LLM-840G3 installed to $TARGET_REAL."
+lsblk -o NAME,SIZE,PARTLABEL,PARTUUID "$TARGET_REAL"
+echo ""
+echo "IMPORTANT: Power off ('poweroff -f'), REMOVE the USB flash drive, and boot from the internal SSD."

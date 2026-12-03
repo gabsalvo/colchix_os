@@ -1,0 +1,104 @@
+#!/bin/sh
+# Connect to Wi-Fi using iwd (lazily started on demand) + dhcpcd
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage:
+  wifi-connect <SSID> [PASSPHRASE]    Connect to a Wi-Fi network via iwd + dhcpcd
+  wifi-connect --status               Show wireless station status and IP address
+  wifi-connect --disconnect           Disconnect active Wi-Fi station
+  wifi-connect --help                 Show this help message
+EOF
+}
+
+case "${1:-}" in
+    ""|-h|--help)
+        usage
+        exit 0
+        ;;
+esac
+
+ensure_daemons() {
+    # Ensure system D-Bus daemon is running (required by iwd/iwctl)
+    if [ ! -S /run/dbus/system_bus_socket ]; then
+        mkdir -p /run/dbus
+        dbus-daemon --system --fork
+        sleep 0.5
+    fi
+
+    # Ensure iwd daemon is running
+    if ! pidof iwd >/dev/null 2>&1; then
+        IWD_BIN=""
+        for p in /usr/libexec/iwd /usr/sbin/iwd /usr/bin/iwd; do
+            if [ -x "$p" ]; then
+                IWD_BIN="$p"
+                break
+            fi
+        done
+        if [ -z "$IWD_BIN" ]; then
+            echo "[wifi-connect] ERROR: iwd binary not found!" >&2
+            exit 1
+        fi
+        "$IWD_BIN" >/ram/var/log/iwd.log 2>&1 &
+        # Wait up to 5 seconds for iwd D-Bus registration
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if iwctl device list >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.5
+        done
+    fi
+}
+
+detect_wifi_iface() {
+    for d in /sys/class/net/*/wireless; do
+        if [ -d "$d" ]; then
+            basename "$(dirname "$d")"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ensure_daemons
+
+IFACE="$(detect_wifi_iface || true)"
+if [ -z "$IFACE" ]; then
+    echo "[wifi-connect] ERROR: No wireless interface detected (check hardware Wi-Fi kill switch / iwlwifi)." >&2
+    exit 1
+fi
+
+case "$1" in
+    --status)
+        iwctl station "$IFACE" show || true
+        ip -4 addr show dev "$IFACE" || true
+        exit 0
+        ;;
+    --disconnect)
+        iwctl station "$IFACE" disconnect || true
+        dhcpcd -k "$IFACE" 2>/dev/null || true
+        echo "[wifi-connect] Disconnected $IFACE."
+        exit 0
+        ;;
+esac
+
+SSID="$1"
+PASS="${2:-}"
+
+echo "[wifi-connect] Bringing up $IFACE and scanning for '$SSID'..."
+iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
+iwctl station "$IFACE" scan >/dev/null 2>&1 || true
+sleep 2
+
+if [ -n "$PASS" ]; then
+    iwctl --passphrase "$PASS" station "$IFACE" connect "$SSID"
+else
+    iwctl station "$IFACE" connect "$SSID"
+fi
+
+echo "[wifi-connect] Requesting DHCP lease on $IFACE..."
+dhcpcd -4 -t 20 "$IFACE"
+
+echo "[wifi-connect] Connected!"
+ip -4 addr show dev "$IFACE" | grep inet || true

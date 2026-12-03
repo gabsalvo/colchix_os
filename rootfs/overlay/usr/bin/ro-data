@@ -1,0 +1,15 @@
+#!/bin/sh
+# Flush buffers and remount /data (USER_DATA partition) read-only.
+set -eu
+
+case "${1:-}" in
+    -h|--help)
+        echo "Usage: ro-data"
+        echo "Syncs pending writes and remounts /data read-only."
+        exit 0
+        ;;
+esac
+
+sync
+mount -o remount,ro,noatime /data
+echo "[ro-data] /data synced and remounted READ-ONLY."

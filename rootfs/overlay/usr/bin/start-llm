@@ -1,0 +1,91 @@
+#!/bin/sh
+# SKYLAKE-LLM-840G3 — Skylake i5-6200U (2C/4T) Optimized llama-server Launcher
+set -eu
+
+HOST="127.0.0.1"
+PORT="8080"
+CTX="16384"
+MODEL="/data/models/active.gguf"
+
+usage() {
+    cat <<'EOF'
+Usage: start-llm [OPTIONS] [-- EXTRA_LLAMA_SERVER_ARGS...]
+
+Options:
+  --lan               Bind to 0.0.0.0:8080 (default: 127.0.0.1:8080)
+  --port <N>          HTTP port (default: 8080)
+  --ctx <N>           Context length in tokens (default: 16384)
+  --model <path>      Path to GGUF model (default: /data/models/active.gguf)
+  -h, --help          Show this help message
+
+Launches /usr/local/bin/llama-server pinned to CPUs 0-3 with:
+  --threads 2 --threads-batch 4 --cache-type-k q8_0 --cache-type-v q4_0
+  --flash-attn on --mmap --no-warmup --jinja
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --lan)
+            HOST="0.0.0.0"
+            shift
+            ;;
+        --ctx)
+            if [ "$#" -lt 2 ]; then
+                echo "[start-llm] ERROR: --ctx requires a numeric argument." >&2
+                exit 1
+            fi
+            CTX="$2"
+            shift 2
+            ;;
+        --model)
+            if [ "$#" -lt 2 ]; then
+                echo "[start-llm] ERROR: --model requires a file path." >&2
+                exit 1
+            fi
+            MODEL="$2"
+            shift 2
+            ;;
+        --port)
+            if [ "$#" -lt 2 ]; then
+                echo "[start-llm] ERROR: --port requires a port number." >&2
+                exit 1
+            fi
+            PORT="$2"
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ ! -r "$MODEL" ]; then
+    echo "[start-llm] ERROR: Model file not found or unreadable: $MODEL" >&2
+    echo "[start-llm] Download a GGUF model first, e.g.:" >&2
+    echo "  fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf" >&2
+    exit 1
+fi
+
+echo "[start-llm] Launching Skylake llama-server on http://${HOST}:${PORT} (ctx=${CTX}, model=${MODEL})"
+exec taskset -c 0-3 /usr/local/bin/llama-server \
+    --model "$MODEL" \
+    --host "$HOST" --port "$PORT" \
+    --threads 2 \
+    --threads-batch 4 \
+    --ctx-size "$CTX" \
+    --cache-type-k q8_0 \
+    --cache-type-v q4_0 \
+    --flash-attn on \
+    --mmap \
+    --no-warmup \
+    --jinja \
+    "$@"

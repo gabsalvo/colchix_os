@@ -1,0 +1,79 @@
+#!/bin/sh
+# Export ephemeral outputs from /ram/out/* onto an inserted USB drive, sync, and unmount.
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: export-ram [usb_partition_device]
+
+Copies all files from /ram/out/* onto a removable USB drive partition, syncs, and unmounts cleanly.
+If no partition device is passed, automatically detects the first removable non-boot USB partition.
+EOF
+}
+
+case "${1:-}" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+esac
+
+if [ ! -d /ram/out ] || [ -z "$(ls -A /ram/out 2>/dev/null)" ]; then
+    echo "[export-ram] /ram/out is empty; nothing to export."
+    exit 0
+fi
+
+USB_DEV="${1:-}"
+
+if [ -z "$USB_DEV" ]; then
+    # Find root boot disk so we never pick our own appliance USB stick
+    ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+    ROOT_DISK=""
+    if [ -n "$ROOT_PART" ]; then
+        ROOT_DISK="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+    fi
+
+    for blk in /sys/block/sd*; do
+        [ -d "$blk" ] || continue
+        DISK="$(basename "$blk")"
+        [ "$DISK" = "$ROOT_DISK" ] && continue
+        RM="$(cat "$blk/removable" 2>/dev/null || echo 0)"
+        [ "$RM" = "1" ] || continue
+        # Pick first partition on removable disk, else raw disk
+        PART="$(find "/dev" -maxdepth 1 -name "${DISK}[0-9]*" 2>/dev/null | sort | head -n1 || true)"
+        if [ -n "$PART" ]; then
+            USB_DEV="$PART"
+            break
+        elif [ -b "/dev/$DISK" ]; then
+            USB_DEV="/dev/$DISK"
+            break
+        fi
+    done
+fi
+
+if [ -z "$USB_DEV" ] || [ ! -b "$USB_DEV" ]; then
+    echo "[export-ram] ERROR: No external USB block device found. Pass explicitly, e.g.: export-ram /dev/sdb1" >&2
+    exit 1
+fi
+
+MNT="/ram/mnt/usb-export"
+mkdir -p "$MNT"
+
+cleanup() {
+    sync || true
+    umount "$MNT" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+echo "[export-ram] Mounting $USB_DEV at $MNT..."
+mount "$USB_DEV" "$MNT"
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+DEST="$MNT/skylake-out-${STAMP}"
+mkdir -p "$DEST"
+
+echo "[export-ram] Copying /ram/out/* -> $DEST ..."
+cp -av /ram/out/. "$DEST/"
+sync
+
+echo "[export-ram] Export complete and synced! Unmounting $USB_DEV..."

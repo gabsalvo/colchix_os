@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# SKYLAKE-LLM-840G3 — Automated Headless QEMU + OVMF Verification Suite
+# Boots the assembled GPT disk image under -cpu Skylake-Client -m 4096 and asserts all invariants.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMG="${1:-$REPO_ROOT/dist/skylake-llm-840g3.img}"
+BOOT_TIMEOUT="${BOOT_TIMEOUT:-240}"
+CMD_TIMEOUT="${CMD_TIMEOUT:-60}"
+
+if [[ ! -s "$IMG" ]]; then
+    echo "[qemu-verify] ERROR: Disk image not found at $IMG" >&2
+    exit 1
+fi
+
+OVMF_CODE=""
+OVMF_VARS=""
+for candidate in \
+    /usr/share/OVMF/OVMF_CODE_4M.fd \
+    /usr/share/OVMF/OVMF_CODE.fd \
+    /usr/share/ovmf/OVMF.fd
+do
+    if [[ -r "$candidate" ]]; then
+        OVMF_CODE="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$OVMF_CODE" ]]; then
+    echo "[qemu-verify] ERROR: OVMF firmware not found (install package 'ovmf')." >&2
+    exit 1
+fi
+
+if [[ "$OVMF_CODE" == *"_4M.fd" && -r /usr/share/OVMF/OVMF_VARS_4M.fd ]]; then
+    OVMF_VARS="/usr/share/OVMF/OVMF_VARS_4M.fd"
+elif [[ -r /usr/share/OVMF/OVMF_VARS.fd ]]; then
+    OVMF_VARS="/usr/share/OVMF/OVMF_VARS.fd"
+fi
+
+TMP_VARS=""
+cleanup() {
+    if [[ -n "$TMP_VARS" && -f "$TMP_VARS" ]]; then
+        rm -f "$TMP_VARS"
+    fi
+}
+trap cleanup EXIT
+
+if [[ -n "$OVMF_VARS" ]]; then
+    TMP_VARS="$(mktemp /tmp/ovmf-vars.XXXXXX.fd)"
+    cp "$OVMF_VARS" "$TMP_VARS"
+fi
+
+echo "[qemu-verify] Image     : $IMG"
+echo "[qemu-verify] OVMF_CODE : $OVMF_CODE"
+echo "[qemu-verify] OVMF_VARS : ${TMP_VARS:-<none, using -bios>}"
+echo "[qemu-verify] Boot timeout: ${BOOT_TIMEOUT}s (software TCG Skylake-Client emulation)"
+
+python3 - "$IMG" "$OVMF_CODE" "$TMP_VARS" "$BOOT_TIMEOUT" "$CMD_TIMEOUT" <<'PYEOF'
+import os
+import re
+import select
+import subprocess
+import sys
+import time
+
+img, ovmf_code, ovmf_vars, boot_timeout_s, cmd_timeout_s = (
+    sys.argv[1],
+    sys.argv[2],
+    sys.argv[3],
+    int(sys.argv[4]),
+    int(sys.argv[5]),
+)
+
+cmd = [
+    "qemu-system-x86_64",
+    "-machine", "q35",
+    "-cpu", "Skylake-Client",
+    "-smp", "2",
+    "-m", "4096",
+    "-nographic",
+    "-monitor", "none",
+    "-serial", "stdio",
+    "-no-reboot",
+    "-snapshot",
+    "-nic", "none",
+    "-drive", f"file={img},format=raw,if=ide",
+]
+
+if ovmf_vars:
+    cmd += [
+        "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf_code}",
+        "-drive", f"if=pflash,format=raw,unit=1,file={ovmf_vars}",
+    ]
+else:
+    cmd += ["-bios", ovmf_code]
+
+print("[qemu-verify] Launching:", " ".join(cmd), flush=True)
+
+proc = subprocess.Popen(
+    cmd,
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    bufsize=0,
+)
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
+buf = ""
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text).replace("\r", "")
+
+
+def read_until(marker: str, timeout: int, label: str) -> str:
+    global buf
+    deadline = time.monotonic() + timeout
+    fd = proc.stdout.fileno()
+    collected = []
+
+    while time.monotonic() < deadline:
+        if marker in buf:
+            idx = buf.index(marker) + len(marker)
+            out = buf[:idx]
+            buf = buf[idx:]
+            return out
+
+        if "Kernel panic" in buf or "Attempted to kill init" in buf:
+            print("\n[qemu-verify] FATAL: Kernel panic detected during", label, flush=True)
+            sys.exit(1)
+
+        if proc.poll() is not None:
+            # Drain remaining output
+            try:
+                rem = os.read(fd, 65536).decode("utf-8", errors="replace")
+                if rem:
+                    clean = strip_ansi(rem)
+                    sys.stdout.write(clean)
+                    sys.stdout.flush()
+                    buf += clean
+            except OSError:
+                pass
+            if marker in buf:
+                idx = buf.index(marker) + len(marker)
+                out = buf[:idx]
+                buf = buf[idx:]
+                return out
+            print(f"\n[qemu-verify] ERROR: QEMU exited unexpectedly (rc={proc.returncode}) while waiting for {label}", flush=True)
+            sys.exit(1)
+
+        remaining = max(0.1, min(1.0, deadline - time.monotonic()))
+        r, _, _ = select.select([fd], [], [], remaining)
+        if r:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                continue
+            clean = strip_ansi(chunk.decode("utf-8", errors="replace"))
+            sys.stdout.write(clean)
+            sys.stdout.flush()
+            buf += clean
+            collected.append(clean)
+
+    print(f"\n[qemu-verify] ERROR: Timed out after {timeout}s waiting for {label}", flush=True)
+    sys.exit(1)
+
+
+test_idx = 0
+
+
+def run_cmd(shell_cmd: str, timeout: int = cmd_timeout_s) -> tuple[int, str]:
+    global test_idx
+    test_idx += 1
+    begin_tag = f"__BEGIN_T{test_idx}__"
+    end_tag = f"__END_T{test_idx}__"
+    # Split sentinel strings in printf args so TTY input echo never matches the output sentinel!
+    payload = (
+        f"printf '\\n%s%s\\n' '__BEGIN_' 'T{test_idx}__'; "
+        f"{shell_cmd}; "
+        f"printf '\\n%s%s:%d\\n' '__END_' 'T{test_idx}__' \"$?\"\n"
+    )
+    proc.stdin.write(payload.encode("utf-8"))
+    proc.stdin.flush()
+
+    raw = read_until(f"{end_tag}:", timeout, f"command T{test_idx}")
+    # Read rest of the exit-code line
+    tail = read_until("\n", 10, f"command T{test_idx} exit code")
+    rc_str = tail.strip().split()[0]
+    try:
+        rc = int(rc_str)
+    except ValueError:
+        print(f"[qemu-verify] ERROR: Could not parse exit code from '{rc_str}'", flush=True)
+        sys.exit(1)
+
+    if begin_tag in raw:
+        body = raw.split(begin_tag, 1)[1]
+    else:
+        body = raw
+    body = body.rsplit(f"{end_tag}:", 1)[0].strip()
+    return rc, body
+
+
+try:
+    # 1. Wait for OVMF -> Linux EFI_STUB -> /sbin/init shell prompt
+    print("[qemu-verify] [1/5] Waiting for OVMF boot into custom /sbin/init shell...", flush=True)
+    read_until("skylake-llm:", boot_timeout_s, "shell prompt")
+    read_until("# ", 15, "shell prompt terminator")
+    time.sleep(1.0)
+    print("\n[qemu-verify] PASS [1/5]: Booted cleanly into /sbin/init with zero kernel panic!", flush=True)
+
+    # Verify kernel version & cmdline (no i915.enable_psr=1, has i915.enable_dc=2)
+    rc, cmdline = run_cmd("cat /proc/cmdline")
+    assert rc == 0, f"cat /proc/cmdline failed (rc={rc})"
+    assert "i915.enable_psr=1" not in cmdline, f"Unexpected i915.enable_psr=1 in cmdline: {cmdline}"
+    assert "i915.enable_dc=2" in cmdline, f"Missing i915.enable_dc=2 in cmdline: {cmdline}"
+    assert "mitigations=off" in cmdline, f"Missing mitigations=off in cmdline: {cmdline}"
+    assert "transparent_hugepage=always" in cmdline, f"Missing transparent_hugepage=always in cmdline: {cmdline}"
+    print("[qemu-verify] Verified kernel cmdline OK.", flush=True)
+
+    # 2. Assert idle OS RAM usage < 95 MB
+    print("[qemu-verify] [2/5] Checking idle OS RAM usage (< 95 MB)...", flush=True)
+    rc, meminfo = run_cmd("awk '/^(MemTotal|MemFree|MemAvailable):/ {print $1, $2}' /proc/meminfo")
+    assert rc == 0, f"Reading /proc/meminfo failed (rc={rc})"
+    mem = {}
+    for line in meminfo.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].endswith(":"):
+            mem[parts[0][:-1]] = int(parts[1])
+    used_mb = (mem["MemTotal"] - mem["MemAvailable"]) / 1024.0
+    print(
+        f"[qemu-verify] Memory: Total={mem['MemTotal']/1024:.1f} MB, "
+        f"Available={mem['MemAvailable']/1024:.1f} MB, "
+        f"Used={used_mb:.1f} MB",
+        flush=True,
+    )
+    assert used_mb < 95.0, f"Idle RAM usage too high: {used_mb:.1f} MB (limit < 95 MB)"
+    print(f"[qemu-verify] PASS [2/5]: Idle OS RAM usage is {used_mb:.1f} MB (< 95 MB)!", flush=True)
+
+    # 3. Assert /ram is tmpfs, / is ro, /data is ro, /data/bin is in $PATH
+    print("[qemu-verify] [3/5] Checking mounts (/ ro, /data ro, /ram tmpfs) and $PATH...", flush=True)
+    rc, mounts_out = run_cmd("cat /proc/mounts")
+    assert rc == 0, f"cat /proc/mounts failed (rc={rc})"
+    mount_map = {}
+    for line in mounts_out.splitlines():
+        parts = line.split()
+        if len(parts) >= 4:
+            fstype = parts[2]
+            opts = parts[3].split(",")
+            mount_map[parts[1]] = (fstype, opts)
+
+    assert "/" in mount_map, "Root '/' mount missing"
+    assert "ro" in mount_map["/"][1], f"Root '/' is not mounted ro: {mount_map['/']}"
+    assert "/ram" in mount_map, "/ram mount missing"
+    assert mount_map["/ram"][0] == "tmpfs", f"/ram is not tmpfs: {mount_map['/ram']}"
+    assert "/data" in mount_map, "/data mount missing"
+    assert "ro" in mount_map["/data"][1], f"/data is not mounted ro: {mount_map['/data']}"
+
+    rc, path_out = run_cmd('echo "$PATH"')
+    assert rc == 0, f"echo PATH failed (rc={rc})"
+    assert "/data/bin" in path_out.split(":"), f"/data/bin not in PATH: {path_out}"
+
+    rc, data_dirs = run_cmd("ls -d /data/models /data/bin /data/scripts")
+    assert rc == 0, f"Expected /data subdirectories missing: {data_dirs}"
+    print("[qemu-verify] PASS [3/5]: Mounts (/ ro, /data ro, /ram tmpfs) and /data/bin in $PATH verified!", flush=True)
+
+    # 4. Assert llama-server --version, llama-cli --version, python3 --version execute cleanly (no SIGILL)
+    print("[qemu-verify] [4/5] Verifying llama-server, llama-cli, and python3 on Skylake-Client CPU...", flush=True)
+    rc, llama_srv_ver = run_cmd("/usr/local/bin/llama-server --version", timeout=90)
+    assert rc == 0, f"llama-server --version failed (rc={rc}): {llama_srv_ver}"
+
+    rc, llama_cli_ver = run_cmd("/usr/local/bin/llama-cli --version", timeout=90)
+    assert rc == 0, f"llama-cli --version failed (rc={rc}): {llama_cli_ver}"
+
+    rc, py_ver = run_cmd("python3 --version")
+    assert rc == 0, f"python3 --version failed (rc={rc}): {py_ver}"
+    print("[qemu-verify] PASS [4/5]: llama-server, llama-cli, and python3 executed cleanly with zero SIGILL!", flush=True)
+
+    # 5. Assert helper CLIs --help exit 0
+    print("[qemu-verify] [5/5] Verifying helper CLI --help commands...", flush=True)
+    for cli in ("fetch-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle"):
+        rc, out = run_cmd(f"{cli} --help")
+        assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
+    print("[qemu-verify] PASS [5/5]: All helper CLIs exited 0 on --help!", flush=True)
+
+    # Clean shutdown
+    proc.stdin.write(b"poweroff -f\n")
+    proc.stdin.flush()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+    print("\n================================================================", flush=True)
+    print("  ALL 5 QEMU SKYLAKE-CLIENT VERIFICATION CHECKS PASSED!", flush=True)
+    print("================================================================", flush=True)
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+PYEOF

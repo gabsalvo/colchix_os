@@ -1,0 +1,14 @@
+#!/bin/sh
+# Remount /data (USER_DATA partition) read-write.
+set -eu
+
+case "${1:-}" in
+    -h|--help)
+        echo "Usage: rw-data"
+        echo "Remounts /data read-write so you can add models (/data/models), binaries (/data/bin), or scripts (/data/scripts)."
+        exit 0
+        ;;
+esac
+
+mount -o remount,rw,noatime /data
+echo "[rw-data] /data is now mounted READ-WRITE. Run 'ro-data' when finished."

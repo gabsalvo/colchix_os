@@ -1,0 +1,5 @@
+export PATH="/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export HOME="/root"
+export TMPDIR="/tmp"
+export PS1='skylake-llm:\w# '
+export LLAMA_ARG_MODEL="/data/models/active.gguf"

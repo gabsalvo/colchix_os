@@ -1,0 +1,11 @@
+Port 22
+AddressFamily inet
+ListenAddress 0.0.0.0
+HostKey /ram/etc/ssh/ssh_host_ed25519_key
+PidFile /ram/run/sshd.pid
+PermitRootLogin yes
+PasswordAuthentication yes
+PubkeyAuthentication yes
+AuthorizedKeysFile /data/ssh/authorized_keys /root/.ssh/authorized_keys
+UseDNS no
+Subsystem sftp internal-sftp

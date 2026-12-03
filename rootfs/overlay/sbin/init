@@ -1,0 +1,119 @@
+#!/bin/sh
+# SKYLAKE-LLM-840G3 — Custom BusyBox PID 1 Init (Ephemeral RAM Root Architecture)
+export PATH="/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export HOME="/root"
+export TMPDIR="/tmp"
+export ENV="/etc/profile"
+
+# 1. Mount core virtual filesystems
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm 2>/dev/null || true
+mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+
+# Ensure root filesystem stays read-only with zero atime writes
+mount -o remount,ro,noatime / 2>/dev/null || true
+
+# 2. Mount 384 MB ephemeral RAM tmpfs at /ram backing /tmp, /var, /run, /root, /etc/resolv.conf, /ram/out
+mount -t tmpfs -o size=384M,mode=0755 tmpfs /ram
+mkdir -p \
+    /ram/tmp \
+    /ram/var/log \
+    /ram/var/lib/iwd \
+    /ram/var/lib/dhcpcd \
+    /ram/var/lib/dbus \
+    /ram/var/empty \
+    /ram/var/tmp \
+    /ram/run/dbus \
+    /ram/root \
+    /ram/out \
+    /ram/etc/ssh \
+    /ram/mnt
+chmod 1777 /ram/tmp /ram/var/tmp
+chmod 0755 /ram/var/empty
+chmod 0700 /ram/root /ram/etc/ssh
+ln -snf /ram/run /ram/var/run
+: > /ram/etc/resolv.conf
+echo "840g3000000000000000000000000001" > /ram/etc/machine-id
+cp /ram/etc/machine-id /ram/var/lib/dbus/machine-id
+
+# 3. Mount USER_DATA partition (Part 3) read-only at /data by fixed PARTUUID
+DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
+DATA_DEV=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    DATA_DEV="$(blkid -t "PARTUUID=$DATA_PARTUUID" -o device 2>/dev/null | head -n1 || true)"
+    [ -n "$DATA_DEV" ] && break
+    sleep 0.5
+done
+
+if [ -n "$DATA_DEV" ]; then
+    mount -t ext4 -o ro,noatime "$DATA_DEV" /data 2>/dev/null || \
+        echo "[init] WARNING: Failed to mount $DATA_DEV on /data"
+else
+    echo "[init] WARNING: USER_DATA partition (PARTUUID=$DATA_PARTUUID) not found!"
+fi
+
+# 4. Basic system identity & loopback networking
+hostname -F /etc/hostname 2>/dev/null || hostname skylake-llm
+ip link set lo up 2>/dev/null || true
+
+# 5. Skylake CPU, memory, HWP EPP & Intel RAPL power tuning (non-fatal for QEMU compatibility)
+if [ -x /usr/local/sbin/skylake-tune.sh ]; then
+    /usr/local/sbin/skylake-tune.sh || true
+fi
+
+# 6. Auto-start dhcpcd on eth0 in background if wired NIC is present
+if [ -d /sys/class/net/eth0 ]; then
+    dhcpcd -b -q eth0 2>/dev/null || true
+fi
+
+# 7. Print concise boot banner to available consoles
+MEM_AVAIL_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+MEM_TOTAL_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+MEM_USED_MB="$(( (MEM_TOTAL_KB - MEM_AVAIL_KB) / 1024 ))"
+MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
+
+BANNER="
+================================================================
+  SKYLAKE-LLM-840G3 — Bare-Minimum Skylake Local LLM Appliance
+  Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M tmpfs
+================================================================
+  Commands:
+    wifi-connect <SSID> <PASS>              Connect Wi-Fi (iwd + dhcpcd)
+    fetch-model <repo|url> [file] [out]     Download GGUF -> /data/models/
+    start-llm [--lan] [--ctx N] [--model P] Start Skylake llama-server
+    rw-data / ro-data                       Toggle /data read-write / read-only
+    export-ram [usb_part]                   Copy /ram/out/* to USB drive
+    flash-to-ssd <device>                   Clone appliance to internal SSD
+    ssh-toggle <on|off|status>              Optional ephemeral OpenSSH server
+================================================================
+"
+
+for cons in /dev/tty1 /dev/ttyS0; do
+    [ -w "$cons" ] && printf '%s\n' "$BANNER" > "$cons" 2>/dev/null || true
+done
+
+# 8. Spawn interactive root shells on tty1 (laptop display) and ttyS0 (serial / QEMU)
+# PID 1 must never exit; use setsid -w -c so each console gets job control and waits cleanly.
+if [ -c /dev/tty1 ]; then
+    (
+        while true; do
+            setsid -w -c /bin/sh -l </dev/tty1 >/dev/tty1 2>&1 || true
+            sleep 1
+        done
+    ) &
+fi
+
+if [ -c /dev/ttyS0 ]; then
+    while true; do
+        setsid -w -c /bin/sh -l </dev/ttyS0 >/dev/ttyS0 2>&1 || true
+        sleep 1
+    done
+else
+    while true; do
+        sleep 3600
+    done
+fi

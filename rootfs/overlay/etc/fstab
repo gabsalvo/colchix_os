@@ -1,0 +1,5 @@
+PARTUUID=11111111-2222-3333-4444-555555555502  /      ext4   ro,noatime                0 1
+PARTUUID=11111111-2222-3333-4444-555555555503  /data  ext4   ro,noatime                0 2
+tmpfs                                          /ram   tmpfs  size=384M,mode=0755       0 0
+proc                                           /proc  proc   defaults                  0 0
+sysfs                                          /sys   sysfs  defaults                  0 0
