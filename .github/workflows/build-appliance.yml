@@ -51,42 +51,6 @@ jobs:
           echo "=== Disk space after cleanup ==="
           df -h
 
-      - name: Install host build and QEMU/OVMF dependencies
-        env:
-          DEBIAN_FRONTEND: noninteractive
-          NEEDRESTART_MODE: a
-        run: |
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          if apt-cache show linux-firmware-intel-graphics >/dev/null 2>&1 && apt-cache show linux-firmware-intel-wireless >/dev/null 2>&1; then
-            FW_PKGS="linux-firmware-intel-graphics linux-firmware-intel-wireless"
-          else
-            FW_PKGS="linux-firmware"
-          fi
-          echo "Installing firmware package(s): $FW_PKGS"
-          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            build-essential \
-            bc \
-            bison \
-            flex \
-            libssl-dev \
-            libelf-dev \
-            dwarves \
-            cpio \
-            xz-utils \
-            zstd \
-            dosfstools \
-            mtools \
-            e2fsprogs \
-            fdisk \
-            qemu-system-x86 \
-            ovmf \
-            $FW_PKGS \
-            wireless-regdb \
-            jq \
-            curl \
-            python3 \
-            ca-certificates
-
       - name: Resolve upstream versions for deterministic caching
         id: versions
         run: |
@@ -126,6 +90,30 @@ jobs:
         with:
           path: build/kernel
           key: kernel-skylake-${{ steps.versions.outputs.kernel_version }}-${{ hashFiles('kernel/build_kernel.sh') }}
+
+      - name: Install host image & QEMU/OVMF dependencies (plus kernel/firmware only on cache miss)
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: a
+          KERNEL_CACHE_HIT: ${{ steps.cache-kernel.outputs.cache-hit }}
+          FORCE_KERNEL: ${{ inputs.force_kernel_rebuild }}
+        run: |
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
+          BASE_PKGS="dosfstools mtools e2fsprogs fdisk qemu-system-x86 ovmf xz-utils"
+          if [[ "$KERNEL_CACHE_HIT" != "true" || "$FORCE_KERNEL" == "true" ]]; then
+            if apt-cache show linux-firmware-intel-graphics >/dev/null 2>&1 && apt-cache show linux-firmware-intel-wireless >/dev/null 2>&1; then
+              FW_PKGS="linux-firmware-intel-graphics linux-firmware-intel-wireless"
+            else
+              FW_PKGS="linux-firmware"
+            fi
+            KERNEL_PKGS="build-essential bc bison flex libssl-dev libelf-dev dwarves cpio zstd $FW_PKGS wireless-regdb"
+            echo "Kernel cache miss — installing base + kernel/firmware packages..."
+          else
+            KERNEL_PKGS=""
+            echo "Kernel cache HIT — skipping heavy kernel/firmware apt packages!"
+          fi
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends \
+            $BASE_PKGS $KERNEL_PKGS
 
       - name: Build monolithic Skylake Linux 6.12 LTS kernel
         env:
