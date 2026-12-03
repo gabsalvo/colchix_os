@@ -334,7 +334,8 @@ $CFG --enable USB_XHCI_PCI
 $CFG --enable USB_EHCI_HCD
 $CFG --enable USB_EHCI_PCI
 $CFG --enable USB_STORAGE
-$CFG --enable UAS
+$CFG --enable USB_UAS
+$CFG --enable HID_SUPPORT
 $CFG --enable HID
 $CFG --enable HID_GENERIC
 $CFG --enable USB_HID
@@ -408,12 +409,13 @@ make olddefconfig
 
 # Verify critical Kconfig options took effect before burning compile time
 echo "[kernel] Verifying resolved .config options..."
+VERIFY_FAILURES=0
 verify_y() {
     local sym="CONFIG_$1=y"
     if ! grep -qx "$sym" .config; then
         echo "[kernel] ERROR: Expected $sym in .config!" >&2
         grep -E "^(# )?CONFIG_$1(=| )" .config || true
-        exit 1
+        VERIFY_FAILURES=$((VERIFY_FAILURES + 1))
     fi
 }
 verify_n() {
@@ -421,7 +423,7 @@ verify_n() {
     if grep -qE "^${sym}=(y|m)$" .config; then
         echo "[kernel] ERROR: Expected $sym to be disabled in .config!" >&2
         grep -E "^${sym}=" .config
-        exit 1
+        VERIFY_FAILURES=$((VERIFY_FAILURES + 1))
     fi
 }
 
@@ -433,9 +435,9 @@ for sym in \
     POWERCAP INTEL_RAPL \
     DRM DRM_I915 DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE BACKLIGHT_CLASS_DEVICE \
     BLK_DEV_NVME SATA_AHCI BLK_DEV_SD EXT4_FS VFAT_FS TMPFS \
-    USB_XHCI_HCD USB_XHCI_PCI USB_STORAGE UAS USB_HID \
+    USB_XHCI_HCD USB_XHCI_PCI USB_STORAGE USB_UAS USB_HID \
     SERIO_I8042 KEYBOARD_ATKBD MOUSE_PS2_SYNAPTICS MOUSE_PS2_SYNAPTICS_SMBUS I2C_I801 RMI4_CORE RMI4_SMB \
-    E1000E CFG80211 MAC80211 IWLWIFI IWLMVM CRYPTO_CCM CRYPTO_GCM
+    E1000E CFG80211 MAC80211 IWLWIFI IWLMVM CRYPTO_AES_NI_INTEL CRYPTO_CCM CRYPTO_GCM
 do
     verify_y "$sym"
 done
@@ -447,6 +449,11 @@ for sym in \
 do
     verify_n "$sym"
 done
+
+if [[ "$VERIFY_FAILURES" -gt 0 ]]; then
+    echo "[kernel] ERROR: $VERIFY_FAILURES Kconfig verification failure(s) detected; aborting before compile." >&2
+    exit 1
+fi
 
 echo "[kernel] Verified CMDLINE: $(grep '^CONFIG_CMDLINE=' .config)"
 echo "[kernel] Verified EXTRA_FIRMWARE: $(grep '^CONFIG_EXTRA_FIRMWARE=' .config)"
