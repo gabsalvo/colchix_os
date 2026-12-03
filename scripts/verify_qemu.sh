@@ -38,9 +38,13 @@ elif [[ -r /usr/share/OVMF/OVMF_VARS.fd ]]; then
 fi
 
 TMP_VARS=""
+TMP_SSD=""
 cleanup() {
     if [[ -n "$TMP_VARS" && -f "$TMP_VARS" ]]; then
         rm -f "$TMP_VARS"
+    fi
+    if [[ -n "$TMP_SSD" && -f "$TMP_SSD" ]]; then
+        rm -f "$TMP_SSD"
     fi
 }
 trap cleanup EXIT
@@ -50,12 +54,16 @@ if [[ -n "$OVMF_VARS" ]]; then
     cp "$OVMF_VARS" "$TMP_VARS"
 fi
 
+TMP_SSD="$(mktemp /tmp/test-ssd.XXXXXX.img)"
+truncate -s 1536M "$TMP_SSD"
+
 echo "[qemu-verify] Image     : $IMG"
+echo "[qemu-verify] Test SSD  : $TMP_SSD (1536 MiB virtual target for flash-to-ssd)"
 echo "[qemu-verify] OVMF_CODE : $OVMF_CODE"
 echo "[qemu-verify] OVMF_VARS : ${TMP_VARS:-<none, using -bios>}"
 echo "[qemu-verify] Boot timeout: ${BOOT_TIMEOUT}s (software TCG Skylake-Client emulation)"
 
-python3 - "$IMG" "$OVMF_CODE" "$TMP_VARS" "$BOOT_TIMEOUT" "$CMD_TIMEOUT" <<'PYEOF'
+python3 - "$IMG" "$OVMF_CODE" "$TMP_VARS" "$BOOT_TIMEOUT" "$CMD_TIMEOUT" "$TMP_SSD" <<'PYEOF'
 import os
 import re
 import select
@@ -63,12 +71,13 @@ import subprocess
 import sys
 import time
 
-img, ovmf_code, ovmf_vars, boot_timeout_s, cmd_timeout_s = (
+img, ovmf_code, ovmf_vars, boot_timeout_s, cmd_timeout_s, test_ssd = (
     sys.argv[1],
     sys.argv[2],
     sys.argv[3],
     int(sys.argv[4]),
     int(sys.argv[5]),
+    sys.argv[6],
 )
 
 cmd = [
@@ -83,7 +92,8 @@ cmd = [
     "-no-reboot",
     "-snapshot",
     "-nic", "none",
-    "-drive", f"file={img},format=raw,if=ide",
+    "-drive", f"file={img},format=raw,if=ide,index=0",
+    "-drive", f"file={test_ssd},format=raw,if=ide,index=1",
 ]
 
 if ovmf_vars:
@@ -201,11 +211,11 @@ def run_cmd(shell_cmd: str, timeout: int = cmd_timeout_s) -> tuple[int, str]:
 
 try:
     # 1. Wait for OVMF -> Linux EFI_STUB -> /sbin/init shell prompt
-    print("[qemu-verify] [1/5] Waiting for OVMF boot into custom /sbin/init shell (host: themis)...", flush=True)
+    print("[qemu-verify] [1/6] Waiting for OVMF boot into custom /sbin/init shell (host: themis)...", flush=True)
     read_until("themis:", boot_timeout_s, "shell prompt")
     read_until("# ", 15, "shell prompt terminator")
     time.sleep(1.0)
-    print("\n[qemu-verify] PASS [1/5]: Booted cleanly into /sbin/init (themis) with zero kernel panic!", flush=True)
+    print("\n[qemu-verify] PASS [1/6]: Booted cleanly into /sbin/init (themis) with zero kernel panic!", flush=True)
 
     rc, host_out = run_cmd("hostname")
     assert rc == 0 and host_out.strip() == "themis", f"Unexpected hostname: '{host_out}'"
@@ -223,7 +233,7 @@ try:
     # Note: MemAvailable subtracts Linux's static zone low-watermark reserve (~120 MB on 4 GB RAM),
     # so compute standard Linux 'free -m' used RAM (MemTotal - MemFree - Buffers - Cached - SReclaimable)
     # AND also verify strict unadjusted allocated RAM (MemTotal - MemFree) < 95 MB.
-    print("[qemu-verify] [2/5] Checking idle OS RAM usage (< 95 MB)...", flush=True)
+    print("[qemu-verify] [2/6] Checking idle OS RAM usage (< 95 MB)...", flush=True)
     rc, meminfo = run_cmd(
         "awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable):/ {print $1, $2}' /proc/meminfo"
     )
@@ -251,13 +261,13 @@ try:
     assert used_mb < 95.0, f"Idle OS RAM usage too high: {used_mb:.1f} MB (limit < 95 MB)"
     assert alloc_mb < 95.0, f"Total allocated RAM (incl. cache) too high: {alloc_mb:.1f} MB (limit < 95 MB)"
     print(
-        f"[qemu-verify] PASS [2/5]: Idle OS RAM usage is {used_mb:.1f} MB "
+        f"[qemu-verify] PASS [2/6]: Idle OS RAM usage is {used_mb:.1f} MB "
         f"(total allocated incl. cache: {alloc_mb:.1f} MB, limit < 95 MB)!",
         flush=True,
     )
 
     # 3. Assert /ram is tmpfs, / is ro, /data is ro, /data/bin is in $PATH
-    print("[qemu-verify] [3/5] Checking mounts (/ ro, /data ro, /ram tmpfs) and $PATH...", flush=True)
+    print("[qemu-verify] [3/6] Checking mounts (/ ro, /data ro, /ram tmpfs) and $PATH...", flush=True)
     rc, mounts_out = run_cmd("cat /proc/mounts")
     assert rc == 0, f"cat /proc/mounts failed (rc={rc})"
     mount_map = {}
@@ -281,10 +291,10 @@ try:
 
     rc, data_dirs = run_cmd("ls -d /data/models /data/bin /data/scripts")
     assert rc == 0, f"Expected /data subdirectories missing: {data_dirs}"
-    print("[qemu-verify] PASS [3/5]: Mounts (/ ro, /data ro, /ram tmpfs) and /data/bin in $PATH verified!", flush=True)
+    print("[qemu-verify] PASS [3/6]: Mounts (/ ro, /data ro, /ram tmpfs) and /data/bin in $PATH verified!", flush=True)
 
     # 4. Assert llama-server --version, llama-cli --version, python3 --version execute cleanly (no SIGILL)
-    print("[qemu-verify] [4/5] Verifying llama-server, llama-cli, and python3 on Skylake-Client CPU...", flush=True)
+    print("[qemu-verify] [4/6] Verifying llama-server, llama-cli, and python3 on Skylake-Client CPU...", flush=True)
     rc, llama_srv_ver = run_cmd("/usr/local/bin/llama-server --version", timeout=90)
     assert rc == 0, f"llama-server --version failed (rc={rc}): {llama_srv_ver}"
 
@@ -296,10 +306,37 @@ try:
 
     rc, py_ver = run_cmd("python3 --version")
     assert rc == 0, f"python3 --version failed (rc={rc}): {py_ver}"
-    print("[qemu-verify] PASS [4/5]: llama-server, llama-cli, colchix-splash, and python3 executed cleanly with zero SIGILL!", flush=True)
+
+    # Verify bundled dev toolchain (git, gcc/g++/cmake/samu, cython, tmux/nano/htop/sqlite3)
+    rc, dev_ver = run_cmd(
+        "git --version && gcc --version | head -n1 && g++ --version | head -n1 && "
+        "cmake --version | head -n1 && cython --version && tmux -V && nano --version | head -n1 && "
+        "htop --version | head -n1 && sqlite3 --version"
+    )
+    assert rc == 0, f"Developer toolchain check failed (rc={rc}): {dev_ver}"
+
+    # Live native C compilation & execution on read-only '/' (using /ram/tmp)
+    rc, c_out = run_cmd(
+        "printf '#include <stdio.h>\\nint main(void){puts(\"COLCHIX_C_OK\");return 0;}\\n' > /ram/tmp/t.c && "
+        "gcc -O2 -march=skylake -mno-avx512f /ram/tmp/t.c -o /ram/tmp/t && "
+        "/ram/tmp/t && rm -f /ram/tmp/t.c /ram/tmp/t",
+        timeout=90,
+    )
+    assert rc == 0 and "COLCHIX_C_OK" in c_out, f"Live C compilation test failed (rc={rc}): {c_out}"
+
+    # Live Python -> C -> native Skylake binary compilation via Cython + python3-dev + gcc
+    rc, pyc_out = run_cmd(
+        "printf 'print(\"COLCHIX_PY_NATIVE_OK\")\\n' > /ram/tmp/p.py && "
+        "cython --embed -3 /ram/tmp/p.py -o /ram/tmp/p.c && "
+        "gcc -O2 -march=skylake -mno-avx512f /ram/tmp/p.c $(python3-config --includes --ldflags --embed) -o /ram/tmp/p && "
+        "/ram/tmp/p && rm -f /ram/tmp/p.py /ram/tmp/p.c /ram/tmp/p",
+        timeout=120,
+    )
+    assert rc == 0 and "COLCHIX_PY_NATIVE_OK" in pyc_out, f"Live Cython native compile test failed (rc={rc}): {pyc_out}"
+    print("[qemu-verify] PASS [4/6]: llama.cpp, splash, git, C/C++ compiler, and Cython Python-to-native compiler verified!", flush=True)
 
     # 5. Assert helper CLIs --help exit 0
-    print("[qemu-verify] [5/5] Verifying helper CLI --help commands...", flush=True)
+    print("[qemu-verify] [5/6] Verifying helper CLI --help commands...", flush=True)
     for cli in ("fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
         rc, out = run_cmd(f"{cli} --help")
         assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
@@ -307,7 +344,24 @@ try:
     assert rc == 0, "Italian keymap /usr/share/bkeymaps/it/it.bmap.gz missing"
     rc, presets_out = run_cmd("fetch-model --list-presets")
     assert rc == 0 and "flint40b" in presets_out and "gemma4-12b" in presets_out, f"fetch-model --list-presets failed: {presets_out}"
-    print("[qemu-verify] PASS [5/5]: All helper CLIs and model presets exited 0!", flush=True)
+    print("[qemu-verify] PASS [5/6]: All helper CLIs and model presets exited 0!", flush=True)
+
+    # 6. End-to-end flash-to-ssd verification on virtual 1536 MiB target SSD (/dev/sdb)
+    print("[qemu-verify] [6/6] Running end-to-end flash-to-ssd test on /dev/sdb (BusyBox dd + sfdisk + resize2fs)...", flush=True)
+    rc, flash_out = run_cmd("printf 'YES\\n' | flash-to-ssd --force-hardware /dev/sdb", timeout=180)
+    assert rc == 0, f"flash-to-ssd failed (rc={rc}): {flash_out}"
+    assert "SUCCESS!" in flash_out, f"flash-to-ssd missing SUCCESS marker: {flash_out}"
+
+    rc, verify_p3 = run_cmd(
+        "mkdir -p /ram/mnt/verify-ssd && mount -t ext4 -o ro /dev/sdb3 /ram/mnt/verify-ssd && "
+        "test -d /ram/mnt/verify-ssd/models && test -f /ram/mnt/verify-ssd/README.txt && "
+        "df -Pk /ram/mnt/verify-ssd | awk 'END {print int($2 / 1024)}' && "
+        "umount /ram/mnt/verify-ssd"
+    )
+    assert rc == 0, f"Expanded /dev/sdb3 mount/content check failed (rc={rc}): {verify_p3}"
+    expanded_mib = int(verify_p3.strip().splitlines()[-1])
+    assert expanded_mib > 300, f"Expected /dev/sdb3 ext4 to expand > 300 MiB, got {expanded_mib} MiB"
+    print(f"[qemu-verify] PASS [6/6]: flash-to-ssd cloned & expanded /dev/sdb3 cleanly to {expanded_mib} MiB!", flush=True)
 
     # Clean shutdown
     proc.stdin.write(b"poweroff -f\n")
@@ -319,7 +373,7 @@ try:
         proc.wait(timeout=5)
 
     print("\n================================================================", flush=True)
-    print("  ALL 5 QEMU SKYLAKE-CLIENT VERIFICATION CHECKS PASSED!", flush=True)
+    print("  ALL 6 QEMU SKYLAKE-CLIENT VERIFICATION CHECKS PASSED!", flush=True)
     print("================================================================", flush=True)
 finally:
     if proc.poll() is None:

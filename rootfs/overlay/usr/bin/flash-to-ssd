@@ -65,16 +65,29 @@ if [ ! -b "$TARGET" ]; then
     exit 1
 fi
 
-ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
-if [ -z "$ROOT_PART" ]; then
-    echo "[flash-to-ssd] ERROR: Unable to locate active ROOT_RO boot partition." >&2
-    exit 1
+ROOT_PART=""
+SRC_DISK=""
+ROOT_DEVNUM="$(mountpoint -d / 2>/dev/null || true)"
+if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
+    ROOT_SYS="$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")"
+    ROOT_NAME="$(basename "$ROOT_SYS")"
+    PARENT_NAME="$(basename "$(dirname "$ROOT_SYS")")"
+    [ -b "/dev/$ROOT_NAME" ] && ROOT_PART="/dev/$ROOT_NAME"
+    [ -b "/dev/$PARENT_NAME" ] && SRC_DISK="/dev/$PARENT_NAME"
 fi
-SRC_PKNAME="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
-SRC_DISK="/dev/${SRC_PKNAME}"
+
+if [ -z "$SRC_DISK" ] || [ ! -b "$SRC_DISK" ]; then
+    ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+    if [ -z "$ROOT_PART" ]; then
+        echo "[flash-to-ssd] ERROR: Unable to locate active ROOT_RO boot partition." >&2
+        exit 1
+    fi
+    SRC_PKNAME="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+    SRC_DISK="/dev/${SRC_PKNAME}"
+fi
 
 if [ ! -b "$SRC_DISK" ]; then
-    echo "[flash-to-ssd] ERROR: Unable to determine source boot disk from $ROOT_PART." >&2
+    echo "[flash-to-ssd] ERROR: Unable to determine source boot disk from ${ROOT_PART:-/}." >&2
     exit 1
 fi
 
@@ -85,7 +98,13 @@ if [ "$TARGET_REAL" = "$SRC_REAL" ]; then
     exit 1
 fi
 
-# Compute exact bytes to clone (through end of Partition 3, minimum 1284 MiB)
+TARGET_BYTES="$(blockdev --getsize64 "$TARGET_REAL" 2>/dev/null || echo 0)"
+if [ "$TARGET_BYTES" -gt 0 ] && [ "$TARGET_BYTES" -lt 1344274432 ]; then
+    echo "[flash-to-ssd] ERROR: Target $TARGET_REAL is smaller than 1282 MiB ($TARGET_BYTES bytes)." >&2
+    exit 1
+fi
+
+# Compute exact bytes to clone (1282 MiB covers the full 3-partition GPT image)
 echo ""
 echo "Source Boot Disk : $SRC_REAL ($(lsblk -dn -o SIZE,MODEL "$SRC_REAL" 2>/dev/null || true))"
 echo "Target SSD Disk  : $TARGET_REAL ($(lsblk -dn -o SIZE,MODEL "$TARGET_REAL" 2>/dev/null || true))"
@@ -104,9 +123,26 @@ for p in "${TARGET_REAL}"*; do
     umount "$p" 2>/dev/null || true
 done
 
-# 3. Clone GPT + ESP + ROOT_RO + USER_DATA stub (1284 MiB covers the 1282 MiB appliance image)
-echo "[flash-to-ssd] Cloning appliance partitions from $SRC_REAL -> $TARGET_REAL ..."
-dd if="$SRC_REAL" of="$TARGET_REAL" bs=4M count=321 conv=fsync status=progress
+# 3. Clone GPT + ESP + ROOT_RO + USER_DATA stub (1282 MiB exact appliance image)
+# Uses BusyBox-compatible dd (no GNU 'status=progress') in 64 MiB chunks for live progress.
+echo "[flash-to-ssd] Cloning appliance partitions (1282 MiB) from $SRC_REAL -> $TARGET_REAL ..."
+TOTAL_BLOCKS=641
+CHUNK_BLOCKS=32
+OFFSET=0
+while [ "$OFFSET" -lt "$TOTAL_BLOCKS" ]; do
+    REM=$((TOTAL_BLOCKS - OFFSET))
+    if [ "$REM" -lt "$CHUNK_BLOCKS" ]; then
+        CNT="$REM"
+    else
+        CNT="$CHUNK_BLOCKS"
+    fi
+    dd if="$SRC_REAL" of="$TARGET_REAL" bs=2M skip="$OFFSET" seek="$OFFSET" count="$CNT" status=none
+    OFFSET=$((OFFSET + CNT))
+    COPIED_MIB=$((OFFSET * 2))
+    PCT=$((OFFSET * 100 / TOTAL_BLOCKS))
+    printf '\r[flash-to-ssd] Cloned %d / 1282 MiB (%d%%)...' "$COPIED_MIB" "$PCT"
+done
+printf '\n'
 sync
 
 # 4. Relocate backup GPT header to the true end of the SSD and expand Partition 3 (USER_DATA)
@@ -130,12 +166,17 @@ if [ ! -b "$TARGET_P3" ]; then
 fi
 
 echo "[flash-to-ssd] Checking and resizing ext4 filesystem on $TARGET_P3 ..."
-e2fsck -fy "$TARGET_P3" || [ "$?" -eq 1 ]
+FSCK_RC=0
+e2fsck -fy "$TARGET_P3" || FSCK_RC=$?
+if [ "$FSCK_RC" -gt 1 ]; then
+    echo "[flash-to-ssd] ERROR: e2fsck failed on $TARGET_P3 (exit code $FSCK_RC)." >&2
+    exit 1
+fi
 resize2fs "$TARGET_P3"
 sync
 
 echo ""
-echo "[flash-to-ssd] SUCCESS! SKYLAKE-LLM-840G3 installed to $TARGET_REAL."
+echo "[flash-to-ssd] SUCCESS! Colchix OS (themis) installed to $TARGET_REAL."
 lsblk -o NAME,SIZE,PARTLABEL,PARTUUID "$TARGET_REAL"
 echo ""
 echo "IMPORTANT: Power off ('poweroff -f'), REMOVE the USB flash drive, and boot from the internal SSD."

@@ -57,14 +57,25 @@ if [ -x /usr/local/bin/colchix-splash ] && [ -c /dev/tty1 ]; then
     SPLASH_PID="$!"
 fi
 
-# 3. Mount USER_DATA partition (Part 3) read-only at /data by fixed PARTUUID
+# 3. Mount USER_DATA partition (Part 3) read-only at /data — prefer same physical disk as '/'
 DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
 DATA_DEV=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    DATA_DEV="$(blkid -t "PARTUUID=$DATA_PARTUUID" -o device 2>/dev/null | head -n1 || true)"
-    [ -n "$DATA_DEV" ] && break
-    sleep 0.5
-done
+ROOT_DEVNUM="$(mountpoint -d / 2>/dev/null || true)"
+if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
+    BOOT_DISK="$(basename "$(dirname "$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")")")"
+    case "$BOOT_DISK" in
+        *[0-9]) CAND="/dev/${BOOT_DISK}p3" ;;
+        *)      CAND="/dev/${BOOT_DISK}3" ;;
+    esac
+    [ -b "$CAND" ] && DATA_DEV="$CAND"
+fi
+if [ -z "$DATA_DEV" ]; then
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        DATA_DEV="$(blkid -t "PARTUUID=$DATA_PARTUUID" -o device 2>/dev/null | head -n1 || true)"
+        [ -n "$DATA_DEV" ] && break
+        sleep 0.5
+    done
+fi
 
 if [ -n "$DATA_DEV" ]; then
     mount -t ext4 -o ro,noatime "$DATA_DEV" /data 2>>/ram/var/log/boot.log || \
@@ -107,43 +118,44 @@ MEM_USED_KB="$(( MEM_TOTAL_KB - MEM_FREE_KB - MEM_BUF_KB - MEM_CACHED_KB - MEM_S
 MEM_USED_MB="$(( MEM_USED_KB / 1024 ))"
 MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
 
-# ANSI colors for Colchix emerald green + bold white (pure 7-bit ASCII for universal VT font clarity)
+# Tune Linux VT 16-color palette on /dev/tty1 to exact Colchix brand colors (#096B4F emerald & #2EE5A5 mint)
+if [ -w /dev/tty1 ]; then
+    printf '\033]P2096B4F\033]PA2EE5A5' > /dev/tty1 2>/dev/null || true
+fi
+
+# ANSI palette for solid Colchix emerald icon + crisp geometric COLCHIX ASCII lockup
+BG="$(printf '\033[42m')"
+B_X="$(printf '\033[1;37;42m')"
+B_M="$(printf '\033[1;32;42m')"
 C_EM="$(printf '\033[1;32m')"
-C_MINT="$(printf '\033[0;32m')"
+C_GRN="$(printf '\033[0;32m')"
 C_WHT="$(printf '\033[1;37m')"
 C_DIM="$(printf '\033[0;37m')"
-C_RST="$(printf '\033[0m')"
+C_GRY="$(printf '\033[1;30m')"
+R="$(printf '\033[0m')"
+HOST_NOW="$(hostname 2>/dev/null || echo themis)"
+KERN_NOW="$(uname -r)"
 
 BANNER="
-${C_EM}                  .-------------------.${C_RST}
-${C_EM}                 /                     \\${C_RST}
-${C_EM}                |     ${C_WHT}\\           /${C_EM}     |${C_RST}
-${C_EM}                |       ${C_WHT}\\       /${C_EM}       |${C_RST}
-${C_EM}                |         ${C_WHT}\\   /${C_EM}         |${C_RST}
-${C_EM}                |     ${C_MINT}----- ${C_WHT}X ${C_MINT}-----${C_EM}     |${C_RST}
-${C_EM}                |         ${C_WHT}/   \\${C_EM}         |${C_RST}
-${C_EM}                |       ${C_WHT}/       \\${C_EM}       |${C_RST}
-${C_EM}                |     ${C_WHT}/           \\${C_EM}     |${C_RST}
-${C_EM}                 \\                     /${C_RST}
-${C_EM}                  '-------------------'${C_RST}
-${C_WHT}                     C O L C H I X${C_RST}
-${C_MINT}          \"Where no question can't go unanswered\"${C_RST}
+    ${BG}                 ${R}      ${C_WHT}  _____  ____  _      _____ _   _ _____ __   __${R}
+   ${BG}                   ${R}     ${C_WHT} / ____|/ __ \\| |    / ____| | | |_   _|\\ \\ / /${R}
+  ${BG}    ${B_X}\\\\${BG}         ${B_X}//${BG}    ${R}    ${C_WHT}| |    | |  | | |   | |    | |_| | | |   \\ V / ${R}
+  ${BG}      ${B_X}\\\\${BG}     ${B_X}//${BG}      ${R}    ${C_WHT}| |    | |  | | |   | |    |  _  | | |    > <  ${R}
+  ${BG}        ${B_X}\\\\${BG} ${B_X}//${BG}        ${R}    ${C_EM}| |____| |__| | |___| |____| | | |_| |_  / . \\ ${R}
+  ${BG}    ${B_M}-----${B_X} X ${B_M}-----${BG}    ${R}    ${C_EM} \\_____|\\____/|______\\_____|_| |_|_____|/_/ \\_\\${R}
+  ${BG}        ${B_X}//${BG} ${B_X}\\\\${BG}        ${R}
+  ${BG}      ${B_X}//${BG}     ${B_X}\\\\${BG}      ${R}     ${C_EM}\"Where no question can't go unanswered\"${R}
+  ${BG}    ${B_X}//${BG}         ${B_X}\\\\${BG}    ${R}    ${C_GRN}-----------------------------------------------${R}
+   ${BG}                   ${R}     ${C_WHT}OS${R}     : Colchix OS (colchix_os)  ${C_GRY}|${R} ${C_WHT}Host${R} : ${C_EM}${HOST_NOW}${R}
+    ${BG}                 ${R}      ${C_WHT}Kernel${R} : ${KERN_NOW}  ${C_GRY}|${R} ${C_WHT}RAM${R}: ${MEM_USED_MB}/${MEM_TOTAL_MB} MB  ${C_GRY}|${R} ${C_WHT}Key${R}: it
 
-${C_DIM}================================================================${C_RST}
-  ${C_WHT}COLCHIX OS${C_RST} (colchix_os) | Host: ${C_EM}$(hostname 2>/dev/null || echo themis)${C_RST} | Keymap: it
-  Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M
-${C_DIM}================================================================${C_RST}
-  Commands:
-    wifi-connect <SSID> <PASS>              Connect Wi-Fi (iwd + dhcpcd)
-    fetch-model --preset <name|all>         Download preset GGUF (--list-presets)
-    use-model [file.gguf]                   List or switch active GGUF model
-    start-llm [--lan] [--ctx N] [--model P] Start Skylake llama-server
-    rw-data / ro-data                       Toggle /data read-write / read-only
-    export-ram [usb_part]                   Copy /ram/out/* to USB drive
-    flash-to-ssd <device>                   Clone appliance to internal SSD
-    ssh-toggle <on|off|status>              Optional ephemeral OpenSSH server
-    set-keymap <it|us|--list>               Switch console keyboard layout
-${C_DIM}================================================================${C_RST}
+${C_GRN}  ===========================================================================${R}
+  ${C_WHT}Appliance${R} : wifi-connect | fetch-model | use-model | start-llm | flash-to-ssd
+  ${C_WHT}Storage${R}   : rw-data / ro-data (/ & /data: RO, /ram: 384M) | export-ram
+  ${C_WHT}System${R}    : ssh-toggle <on|off> | set-keymap <it|us|--list> | colchix-splash
+  ${C_WHT}Dev Suite${R} : git | gcc / g++ / make / cmake / samu | python3 / pip / cython
+              tmux | nano | htop | rsync | sqlite3 | curl | jq | openssl
+${C_GRN}  ===========================================================================${R}
 "
 
 for cons in /dev/tty1 /dev/ttyS0; do

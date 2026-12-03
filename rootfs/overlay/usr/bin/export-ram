@@ -26,11 +26,17 @@ fi
 USB_DEV="${1:-}"
 
 if [ -z "$USB_DEV" ]; then
-    # Find root boot disk so we never pick our own appliance USB stick
-    ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+    # Find active root boot disk via mounted root device so we never pick our own appliance USB stick
     ROOT_DISK=""
-    if [ -n "$ROOT_PART" ]; then
-        ROOT_DISK="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+    ROOT_DEVNUM="$(mountpoint -d / 2>/dev/null || true)"
+    if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
+        ROOT_DISK="$(basename "$(dirname "$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")")")"
+    fi
+    if [ -z "$ROOT_DISK" ]; then
+        ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+        if [ -n "$ROOT_PART" ]; then
+            ROOT_DISK="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
+        fi
     fi
 
     for blk in /sys/block/sd*; do
@@ -73,7 +79,7 @@ DEST="$MNT/themis-out-${STAMP}"
 mkdir -p "$DEST"
 
 echo "[export-ram] Copying /ram/out/* -> $DEST ..."
-cp -av /ram/out/. "$DEST/"
+cp -rv /ram/out/. "$DEST/"
 sync
 
 echo "[export-ram] Export complete and synced! Unmounting $USB_DEV..."

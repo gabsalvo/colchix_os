@@ -47,7 +47,29 @@ docker run --rm \
             libgomp \
             ca-certificates \
             python3 \
+            python3-dev \
             py3-pip \
+            cython \
+            git \
+            build-base \
+            linux-headers \
+            cmake \
+            samurai \
+            pkgconf \
+            nano \
+            tmux \
+            htop \
+            less \
+            diffutils \
+            patch \
+            rsync \
+            tar \
+            gzip \
+            xz \
+            unzip \
+            zip \
+            sqlite \
+            strace \
             file \
             curl \
             jq \
@@ -149,6 +171,18 @@ docker run --rm \
             /usr/local/bin/llama-cli \
             /usr/local/bin/colchix-splash \
             /usr/bin/python3 \
+            /usr/bin/python3-config \
+            /usr/bin/cython \
+            /usr/bin/git \
+            /usr/bin/gcc \
+            /usr/bin/g++ \
+            /usr/bin/make \
+            /usr/bin/cmake \
+            /usr/bin/samu \
+            /usr/bin/nano \
+            /usr/bin/tmux \
+            /usr/bin/htop \
+            /usr/bin/sqlite3 \
             /usr/bin/curl \
             /usr/bin/jq \
             /usr/bin/openssl \

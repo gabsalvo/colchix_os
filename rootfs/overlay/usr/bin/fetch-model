@@ -93,7 +93,7 @@ case "${1:-}" in
                     "gemma4-12b-qat-uncensored-q4_k_m.gguf"
                 ;;
             all)
-                AVAIL_GB="$(df -m /data 2>/dev/null | awk 'NR==2 {print int($4 / 1024)}' || echo 0)"
+                AVAIL_GB="$(df -Pk /data 2>/dev/null | awk 'END {print int($4 / 1048576)}' || echo 0)"
                 if [ "${AVAIL_GB:-0}" -lt 45 ]; then
                     echo "[fetch-model] WARNING: /data reports only ~${AVAIL_GB} GiB free (~42 GiB needed for all 4 models)." >&2
                     echo "[fetch-model] If booted from the 128 MB USB stub, install to your internal SSD first: flash-to-ssd /dev/sda" >&2
@@ -151,7 +151,7 @@ if [ -z "$OUT_NAME" ] || [ "$OUT_NAME" = "." ] || [ "$OUT_NAME" = ".." ]; then
 fi
 
 # Warn early if /data is still the tiny 128 MB USB stub
-AVAIL_MB="$(df -m /data 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+AVAIL_MB="$(df -Pk /data 2>/dev/null | awk 'END {print int($4 / 1024)}' || echo 0)"
 if [ "${AVAIL_MB:-0}" -lt 256 ]; then
     echo "[fetch-model] WARNING: /data currently has only ${AVAIL_MB} MiB free!" >&2
     echo "[fetch-model] If running from the USB stub, run 'flash-to-ssd <device>' first to expand /data to ~248 GB." >&2

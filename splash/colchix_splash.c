@@ -1,12 +1,13 @@
 /*
- * COLCHIX AI — 60 FPS Bare-Metal Framebuffer Boot Splash ("Neural Convergence")
+ * COLCHIX AI — 60 FPS Bare-Metal Framebuffer Boot Splash ("Monolith Ignition")
  *
  * Pure C + musl, zero external libraries.
  * - Dynamic resolution & stride via FBIOGET_VSCREENINFO + FBIOGET_FSCREENINFO
- * - Off-screen RAM back-buffer + single memcpy per frame (zero flicker)
+ * - Off-screen RAM back-buffer + pwrite() + FBIOPAN_DISPLAY (flushes Intel i915drmfb FBC)
  * - Locks /dev/tty1 to KD_GRAPHICS while drawing; guaranteed black clear + KD_TEXT restore
- * - Strictly wall-clock driven (CLOCK_MONOTONIC, 1.85s default, any-key skip, 3s watchdog)
- * - Sub-pixel anti-aliased SDF geometric vector typography ("COLCHIX AI")
+ * - Strictly wall-clock driven (CLOCK_MONOTONIC, 3.80s default, any-key skip, 8s watchdog)
+ * - Precision laser-etched Colchix emerald monolith, animated X mark, specular COLCHIX wordmark,
+ *   startup quote ("WHERE NO QUESTION CAN'T GO UNANSWERED"), and minimal emerald boot progress track.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -126,6 +127,11 @@ static inline float ease_out_cubic(float t) {
     return 1.0f - inv * inv * inv;
 }
 
+static inline float ease_in_out_cubic(float t) {
+    t = clampf(t, 0.0f, 1.0f);
+    return t < 0.5f ? (4.0f * t * t * t) : (1.0f - powf(-2.0f * t + 2.0f, 3.0f) * 0.5f);
+}
+
 static double now_sec(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -201,116 +207,27 @@ static inline void blend_pixel_add(fb_ctx_t *fb, int x, int y, float r, float g,
     }
 }
 
-/* Xiaolin Wu anti-aliased additive line for razor-sharp neural synapse connections */
-static void draw_line_aa(fb_ctx_t *fb, float x0, float y0, float x1, float y1,
-                         float r, float g, float b, float alpha) {
-    if (alpha <= 0.002f) return;
-    int steep = fabsf(y1 - y0) > fabsf(x1 - x0);
-    if (steep) {
-        float tmp;
-        tmp = x0; x0 = y0; y0 = tmp;
-        tmp = x1; x1 = y1; y1 = tmp;
-    }
-    if (x0 > x1) {
-        float tmp;
-        tmp = x0; x0 = x1; x1 = tmp;
-        tmp = y0; y0 = y1; y1 = tmp;
-    }
-    float dx = x1 - x0;
-    float dy = y1 - y0;
-    float grad = (dx < 1e-4f) ? 0.0f : dy / dx;
-
-    int xstart = (int)floorf(x0 + 0.5f);
-    int xend = (int)floorf(x1 + 0.5f);
-    float intery = y0 + grad * ((float)xstart - x0);
-
-    for (int x = xstart; x <= xend; x++) {
-        int iy = (int)floorf(intery);
-        float frac = intery - (float)iy;
-        float a1 = (1.0f - frac) * alpha;
-        float a2 = frac * alpha;
-        if (steep) {
-            blend_pixel_add(fb, iy,     x, r * a1, g * a1, b * a1);
-            blend_pixel_add(fb, iy + 1, x, r * a2, g * a2, b * a2);
-        } else {
-            blend_pixel_add(fb, x, iy,     r * a1, g * a1, b * a1);
-            blend_pixel_add(fb, x, iy + 1, r * a2, g * a2, b * a2);
-        }
-        intery += grad;
+static inline void blend_pixel_over(fb_ctx_t *fb, int x, int y, float sr, float sg, float sb, float a) {
+    if ((unsigned)x >= (unsigned)fb->w || (unsigned)y >= (unsigned)fb->h || a <= 0.002f) return;
+    if (a > 1.0f) a = 1.0f;
+    float inv = 1.0f - a;
+    uint8_t *p = fb->buf + (size_t)y * (size_t)fb->stride + (size_t)x * (size_t)fb->bytes_pp;
+    if (fb->fast_bgra32) {
+        p[0] = (uint8_t)clampf((float)p[0] * inv + sb * a + 0.5f, 0.0f, 255.0f);
+        p[1] = (uint8_t)clampf((float)p[1] * inv + sg * a + 0.5f, 0.0f, 255.0f);
+        p[2] = (uint8_t)clampf((float)p[2] * inv + sr * a + 0.5f, 0.0f, 255.0f);
+        p[3] = 0xFF;
+    } else if (fb->fast_rgba32) {
+        p[0] = (uint8_t)clampf((float)p[0] * inv + sr * a + 0.5f, 0.0f, 255.0f);
+        p[1] = (uint8_t)clampf((float)p[1] * inv + sg * a + 0.5f, 0.0f, 255.0f);
+        p[2] = (uint8_t)clampf((float)p[2] * inv + sb * a + 0.5f, 0.0f, 255.0f);
+        p[3] = 0xFF;
+    } else {
+        blend_pixel_add(fb, x, y, sr * a, sg * a, sb * a);
     }
 }
 
-/* Soft anti-aliased glowing disc / node */
-static void draw_glow_node(fb_ctx_t *fb, float cx, float cy, float core_r, float halo_r,
-                           float cr, float cg, float cb, float hr, float hg, float hb,
-                           float intensity) {
-    if (intensity <= 0.002f) return;
-    int rad = (int)ceilf(halo_r);
-    int x0 = (int)floorf(cx) - rad;
-    int x1 = (int)ceilf(cx) + rad;
-    int y0 = (int)floorf(cy) - rad;
-    int y1 = (int)ceilf(cy) + rad;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 >= fb->w) x1 = fb->w - 1;
-    if (y1 >= fb->h) y1 = fb->h - 1;
-
-    float inv_halo2 = 1.0f / (halo_r * halo_r * 0.22f + 1e-4f);
-    for (int y = y0; y <= y1; y++) {
-        float dy = (float)y - cy;
-        float dy2 = dy * dy;
-        for (int x = x0; x <= x1; x++) {
-            float dx = (float)x - cx;
-            float d2 = dx * dx + dy2;
-            if (d2 > halo_r * halo_r) continue;
-            float d = sqrtf(d2);
-            float halo = expf(-d2 * inv_halo2) * 0.65f;
-            float core = smoothstep(core_r + 1.0f, core_r - 0.6f, d);
-            float r = (hr * halo + cr * core) * intensity;
-            float g = (hg * halo + cg * core) * intensity;
-            float b = (hb * halo + cb * core) * intensity;
-            blend_pixel_add(fb, x, y, r, g, b);
-        }
-    }
-}
-
-/* Crisp anti-aliased circular ring (precision orbit & radial inference pulse) */
-static void draw_ring(fb_ctx_t *fb, float cx, float cy, float radius, float thickness,
-                      float r, float g, float b, float alpha) {
-    if (alpha <= 0.002f || radius <= 0.5f) return;
-    float outer = radius + thickness + 1.5f;
-    float inner = radius - thickness - 1.5f;
-    if (inner < 0.0f) inner = 0.0f;
-    float outer2 = outer * outer;
-    float inner2 = inner * inner;
-
-    int x0 = (int)floorf(cx - outer);
-    int x1 = (int)ceilf(cx + outer);
-    int y0 = (int)floorf(cy - outer);
-    int y1 = (int)ceilf(cy + outer);
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 >= fb->w) x1 = fb->w - 1;
-    if (y1 >= fb->h) y1 = fb->h - 1;
-
-    float inv_t2 = 1.0f / (thickness * thickness * 0.6f + 0.25f);
-    for (int y = y0; y <= y1; y++) {
-        float dy = (float)y - cy;
-        float dy2 = dy * dy;
-        for (int x = x0; x <= x1; x++) {
-            float dx = (float)x - cx;
-            float d2 = dx * dx + dy2;
-            if (d2 > outer2 || d2 < inner2) continue;
-            float dist = fabsf(sqrtf(d2) - radius);
-            float w = expf(-(dist * dist) * inv_t2) * alpha;
-            if (w > 0.004f) {
-                blend_pixel_add(fb, x, y, r * w, g * w, b * w);
-            }
-        }
-    }
-}
-
-/* ---- SDF Sub-Pixel Anti-Aliased Geometric Vector Font for "COLCHIX AI" ---- */
+/* ---- SDF Primitives ---- */
 static inline float sd_segment(float px, float py, float ax, float ay, float bx, float by) {
     float pax = px - ax, pay = py - ay;
     float bax = bx - ax, bay = by - ay;
@@ -330,103 +247,322 @@ static inline float sd_rounded_box(float px, float py, float bx, float by, float
     return sqrtf(ox * ox + oy * oy) + inside - r;
 }
 
-/* Pre-rendered anti-aliased Colchix brand emblem (rounded emerald square + white X + center bar) */
-typedef struct {
-    int size;
-    uint8_t *rgba; /* 4 bytes per pixel: R, G, B, A (0..255) */
-} emblem_t;
+/* Soft anti-aliased glowing laser spark */
+static void draw_spark(fb_ctx_t *fb, float cx, float cy, float core_r, float halo_r,
+                       float cr, float cg, float cb, float hr, float hg, float hb, float intensity) {
+    if (intensity <= 0.002f) return;
+    int rad = (int)ceilf(halo_r);
+    int x0 = (int)floorf(cx) - rad;
+    int x1 = (int)ceilf(cx) + rad;
+    int y0 = (int)floorf(cy) - rad;
+    int y1 = (int)ceilf(cy) + rad;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= fb->w) x1 = fb->w - 1;
+    if (y1 >= fb->h) y1 = fb->h - 1;
 
-static void build_colchix_emblem(emblem_t *em, float radius) {
-    int half = (int)ceilf(radius * 0.78f) + 6;
-    em->size = half * 2;
-    em->rgba = (uint8_t *)calloc((size_t)em->size * (size_t)em->size * 4u, 1);
-    if (!em->rgba) return;
-
-    float S = radius * 0.68f;        /* half-width of rounded emerald square */
-    float cr = S * 0.34f;            /* corner radius matching Colchix icon */
-    float arm = S * 0.44f;           /* X arm reach */
-    float bar = S * 0.36f;           /* center horizontal hairline reach */
-    float x_r = S * 0.072f;          /* bold white X half-stroke */
-    float b_r = S * 0.032f;          /* subtle mint center bar half-stroke */
-
-    for (int y = 0; y < em->size; y++) {
-        float py = (float)(y - half) + 0.5f;
-        for (int x = 0; x < em->size; x++) {
-            float px = (float)(x - half) + 0.5f;
-            float d_box = sd_rounded_box(px, py, S, S, cr);
-            float cov_box = smoothstep(1.2f, -1.2f, d_box);
-            if (cov_box <= 0.001f) continue;
-
-            /* Base deep Colchix emerald (#096B4F) + subtle crisp rim (#2EE5A5) */
-            float rim = smoothstep(2.4f, 0.0f, fabsf(d_box + 0.6f)) * 0.42f;
-            float r = 9.0f + 37.0f * rim;
-            float g = 107.0f + 122.0f * rim;
-            float b = 79.0f + 86.0f * rim;
-
-            /* Subtle sage-mint horizontal center bar */
-            float d_bar = sd_segment(px, py, -bar, 0.0f, bar, 0.0f) - b_r;
-            float cov_bar = smoothstep(1.1f, -1.1f, d_bar);
-            if (cov_bar > 0.0f) {
-                r = r * (1.0f - cov_bar) + 128.0f * cov_bar;
-                g = g * (1.0f - cov_bar) + 198.0f * cov_bar;
-                b = b * (1.0f - cov_bar) + 178.0f * cov_bar;
-            }
-
-            /* Bold crisp pure white X with rounded caps */
-            float d1 = sd_segment(px, py, -arm, -arm, arm, arm);
-            float d2 = sd_segment(px, py,  arm, -arm, -arm, arm);
-            float d_x = (d1 < d2 ? d1 : d2) - x_r;
-            float cov_x = smoothstep(1.1f, -1.1f, d_x);
-            if (cov_x > 0.0f) {
-                r = r * (1.0f - cov_x) + 252.0f * cov_x;
-                g = g * (1.0f - cov_x) + 255.0f * cov_x;
-                b = b * (1.0f - cov_x) + 254.0f * cov_x;
-            }
-
-            size_t idx = ((size_t)y * (size_t)em->size + (size_t)x) * 4u;
-            em->rgba[idx + 0] = (uint8_t)clampf(r + 0.5f, 0.0f, 255.0f);
-            em->rgba[idx + 1] = (uint8_t)clampf(g + 0.5f, 0.0f, 255.0f);
-            em->rgba[idx + 2] = (uint8_t)clampf(b + 0.5f, 0.0f, 255.0f);
-            em->rgba[idx + 3] = (uint8_t)clampf(cov_box * 255.0f + 0.5f, 0.0f, 255.0f);
+    float inv_halo2 = 1.0f / (halo_r * halo_r * 0.20f + 1e-4f);
+    float halo_r2 = halo_r * halo_r;
+    for (int y = y0; y <= y1; y++) {
+        float dy = (float)y - cy;
+        float dy2 = dy * dy;
+        for (int x = x0; x <= x1; x++) {
+            float dx = (float)x - cx;
+            float d2 = dx * dx + dy2;
+            if (d2 > halo_r2) continue;
+            float d = sqrtf(d2);
+            float halo = expf(-d2 * inv_halo2) * 0.72f;
+            float core = smoothstep(core_r + 1.0f, core_r - 0.6f, d);
+            blend_pixel_add(fb, x, y,
+                            (hr * halo + cr * core) * intensity,
+                            (hg * halo + cg * core) * intensity,
+                            (hb * halo + cb * core) * intensity);
         }
     }
 }
 
-static void blit_emblem_alpha(fb_ctx_t *fb, const emblem_t *em, int cx, int cy, float alpha) {
-    if (!em->rgba || alpha <= 0.002f) return;
-    int ox = cx - em->size / 2;
-    int oy = cy - em->size / 2;
-    for (int y = 0; y < em->size; y++) {
+/* Anti-aliased SDF capsule stroke (for live animated Colchix X & horizontal bar) */
+static void draw_capsule_over(fb_ctx_t *fb, float ax, float ay, float bx, float by,
+                              float radius, float sr, float sg, float sb, float alpha) {
+    if (alpha <= 0.002f) return;
+    float minx = (ax < bx ? ax : bx) - radius - 2.0f;
+    float maxx = (ax > bx ? ax : bx) + radius + 2.0f;
+    float miny = (ay < by ? ay : by) - radius - 2.0f;
+    float maxy = (ay > by ? ay : by) + radius + 2.0f;
+    int x0 = (int)floorf(minx); if (x0 < 0) x0 = 0;
+    int x1 = (int)ceilf(maxx);  if (x1 >= fb->w) x1 = fb->w - 1;
+    int y0 = (int)floorf(miny); if (y0 < 0) y0 = 0;
+    int y1 = (int)ceilf(maxy);  if (y1 >= fb->h) y1 = fb->h - 1;
+
+    for (int y = y0; y <= y1; y++) {
+        float py = (float)y + 0.5f;
+        for (int x = x0; x <= x1; x++) {
+            float px = (float)x + 0.5f;
+            float d = sd_segment(px, py, ax, ay, bx, by) - radius;
+            float cov = smoothstep(1.1f, -1.1f, d);
+            if (cov > 0.002f) {
+                blend_pixel_over(fb, x, y, sr, sg, sb, cov * alpha);
+            }
+        }
+    }
+}
+
+/* Anti-aliased glowing laser stroke (for rounded-square perimeter trace) */
+static void draw_laser_segment(fb_ctx_t *fb, float ax, float ay, float bx, float by,
+                               float radius, float r, float g, float b, float alpha) {
+    if (alpha <= 0.002f) return;
+    float pad = radius + 2.5f;
+    int x0 = (int)floorf((ax < bx ? ax : bx) - pad); if (x0 < 0) x0 = 0;
+    int x1 = (int)ceilf((ax > bx ? ax : bx) + pad);  if (x1 >= fb->w) x1 = fb->w - 1;
+    int y0 = (int)floorf((ay < by ? ay : by) - pad); if (y0 < 0) y0 = 0;
+    int y1 = (int)ceilf((ay > by ? ay : by) + pad);  if (y1 >= fb->h) y1 = fb->h - 1;
+
+    for (int y = y0; y <= y1; y++) {
+        float py = (float)y + 0.5f;
+        for (int x = x0; x <= x1; x++) {
+            float px = (float)x + 0.5f;
+            float d = sd_segment(px, py, ax, ay, bx, by);
+            float core = smoothstep(radius + 1.0f, radius - 0.8f, d);
+            float glow = expf(-(d * d) / (radius * radius * 3.5f + 1.5f)) * 0.40f;
+            float w = (core + glow) * alpha;
+            if (w > 0.004f) {
+                blend_pixel_add(fb, x, y, r * w, g * w, b * w);
+            }
+        }
+    }
+}
+
+/* Single calm expanding rounded-square glass ripple */
+static void draw_rounded_box_ring(fb_ctx_t *fb, float cx, float cy, float half_s, float cr,
+                                  float thickness, float r, float g, float b, float alpha) {
+    if (alpha <= 0.002f) return;
+    float outer = half_s + thickness + 3.0f;
+    float inner_skip = half_s - cr - thickness - 3.0f;
+    int x0 = (int)floorf(cx - outer); if (x0 < 0) x0 = 0;
+    int x1 = (int)ceilf(cx + outer);  if (x1 >= fb->w) x1 = fb->w - 1;
+    int y0 = (int)floorf(cy - outer); if (y0 < 0) y0 = 0;
+    int y1 = (int)ceilf(cy + outer);  if (y1 >= fb->h) y1 = fb->h - 1;
+
+    float inv_t2 = 1.0f / (thickness * thickness * 0.75f + 0.3f);
+    for (int y = y0; y <= y1; y++) {
+        float py = (float)y + 0.5f - cy;
+        float apy = fabsf(py);
+        for (int x = x0; x <= x1; x++) {
+            float px = (float)x + 0.5f - cx;
+            if (apy < inner_skip && fabsf(px) < inner_skip) continue;
+            float d = fabsf(sd_rounded_box(px, py, half_s, half_s, cr));
+            if (d > thickness + 3.0f) continue;
+            float w = expf(-(d * d) * inv_t2) * alpha;
+            if (w > 0.004f) {
+                blend_pixel_add(fb, x, y, r * w, g * w, b * w);
+            }
+        }
+    }
+}
+
+/* ---- Pre-rendered Ambient Emerald Aura (fast integer blit per frame) ---- */
+typedef struct {
+    int w;
+    int h;
+    int ox;
+    int oy;
+    uint8_t *inten; /* 0..255 smooth studio emerald radial atmosphere */
+} aura_t;
+
+static void build_ambient_aura(aura_t *au, int cx, int cy, float radius) {
+    int rx = (int)ceilf(radius * 1.45f);
+    int ry = (int)ceilf(radius * 1.15f);
+    au->w = rx * 2;
+    au->h = ry * 2;
+    au->ox = cx - rx;
+    au->oy = cy - ry;
+    au->inten = (uint8_t *)calloc((size_t)au->w * (size_t)au->h, 1);
+    if (!au->inten) return;
+
+    float inv_rx = 1.0f / (float)rx;
+    float inv_ry = 1.0f / (float)ry;
+    for (int y = 0; y < au->h; y++) {
+        float ny = ((float)(y - ry) + 0.5f) * inv_ry;
+        float ny2 = ny * ny;
+        for (int x = 0; x < au->w; x++) {
+            float nx = ((float)(x - rx) + 0.5f) * inv_rx;
+            float d2 = nx * nx + ny2;
+            if (d2 >= 1.0f) continue;
+            float v = expf(-d2 * 3.1f) * (1.0f - d2);
+            au->inten[(size_t)y * (size_t)au->w + (size_t)x] =
+                (uint8_t)clampf(v * 255.0f + 0.5f, 0.0f, 255.0f);
+        }
+    }
+}
+
+static void blit_ambient_aura(fb_ctx_t *fb, const aura_t *au, float intensity) {
+    if (!au->inten || intensity <= 0.002f) return;
+    /* Subtle obsidian-emerald studio backdrop (#083B2C peak) */
+    int sc_r = (int)(10.0f * intensity);
+    int sc_g = (int)(66.0f * intensity);
+    int sc_b = (int)(48.0f * intensity);
+    if (sc_r <= 0 && sc_g <= 0 && sc_b <= 0) return;
+
+    int y0 = au->oy < 0 ? -au->oy : 0;
+    int y1 = (au->oy + au->h > fb->h) ? (fb->h - au->oy) : au->h;
+    int x0 = au->ox < 0 ? -au->ox : 0;
+    int x1 = (au->ox + au->w > fb->w) ? (fb->w - au->ox) : au->w;
+
+    for (int y = y0; y < y1; y++) {
+        int dy = au->oy + y;
+        const uint8_t *irow = au->inten + (size_t)y * (size_t)au->w;
+        uint8_t *dst = fb->buf + (size_t)dy * (size_t)fb->stride;
+        if (fb->fast_bgra32) {
+            for (int x = x0; x < x1; x++) {
+                uint32_t v = irow[x];
+                if (!v) continue;
+                uint8_t *p = dst + (size_t)(au->ox + x) * 4u;
+                p[0] = (uint8_t)((v * (uint32_t)sc_b) >> 8);
+                p[1] = (uint8_t)((v * (uint32_t)sc_g) >> 8);
+                p[2] = (uint8_t)((v * (uint32_t)sc_r) >> 8);
+                p[3] = 0xFF;
+            }
+        } else {
+            for (int x = x0; x < x1; x++) {
+                uint32_t v = irow[x];
+                if (!v) continue;
+                float f = (float)v / 255.0f;
+                blend_pixel_add(fb, au->ox + x, dy, (float)sc_r * f, (float)sc_g * f, (float)sc_b * f);
+            }
+        }
+    }
+}
+
+/* ---- Pre-rendered Colchix Emerald Glass Monolith (Rounded Square Body + Bevel) ---- */
+typedef struct {
+    int size;
+    float half_s;
+    float cr;
+    uint8_t *rgba; /* R, G, B, A (0..255) */
+} monolith_t;
+
+static void build_monolith_body(monolith_t *m, float S) {
+    int half = (int)ceilf(S) + 6;
+    m->size = half * 2;
+    m->half_s = S;
+    m->cr = S * 0.34f;
+    m->rgba = (uint8_t *)calloc((size_t)m->size * (size_t)m->size * 4u, 1);
+    if (!m->rgba) return;
+
+    for (int y = 0; y < m->size; y++) {
+        float py = (float)(y - half) + 0.5f;
+        for (int x = 0; x < m->size; x++) {
+            float px = (float)(x - half) + 0.5f;
+            float d = sd_rounded_box(px, py, S, S, m->cr);
+            float cov = smoothstep(1.2f, -1.2f, d);
+            if (cov <= 0.001f) continue;
+
+            /* Subtle top-left to bottom-right luxury studio glass gradient around Colchix Emerald #096B4F */
+            float diag = clampf(((px + py) / (S * 2.4f)) * 0.5f + 0.5f, 0.0f, 1.0f);
+            float r = 13.0f * (1.0f - diag) + 6.0f * diag;
+            float g = 128.0f * (1.0f - diag) + 84.0f * diag;
+            float b = 94.0f * (1.0f - diag) + 62.0f * diag;
+
+            /* Soft top-edge glass bevel catchlight */
+            float rim = smoothstep(3.2f, 0.0f, fabsf(d + 1.0f));
+            float top_bias = clampf(0.45f - py / (S * 1.8f), 0.15f, 1.0f);
+            r += 34.0f * rim * top_bias;
+            g += 116.0f * rim * top_bias;
+            b += 80.0f * rim * top_bias;
+
+            size_t idx = ((size_t)y * (size_t)m->size + (size_t)x) * 4u;
+            m->rgba[idx + 0] = (uint8_t)clampf(r + 0.5f, 0.0f, 255.0f);
+            m->rgba[idx + 1] = (uint8_t)clampf(g + 0.5f, 0.0f, 255.0f);
+            m->rgba[idx + 2] = (uint8_t)clampf(b + 0.5f, 0.0f, 255.0f);
+            m->rgba[idx + 3] = (uint8_t)clampf(cov * 255.0f + 0.5f, 0.0f, 255.0f);
+        }
+    }
+}
+
+/* Blit monolith glass body with smooth upward fill reveal (fill_u in [0, 1]) + subtle diagonal sheen */
+static void blit_monolith_fill(fb_ctx_t *fb, const monolith_t *m, int cx, int cy,
+                               float fill_u, float sheen_pos, float alpha) {
+    if (!m->rgba || alpha <= 0.002f || fill_u <= 0.002f) return;
+    int ox = cx - m->size / 2;
+    int oy = cy - m->size / 2;
+    float feather = (float)m->size * 0.16f;
+    float cut_y = (float)m->size * (1.0f - fill_u);
+
+    for (int y = 0; y < m->size; y++) {
         int dy = oy + y;
         if ((unsigned)dy >= (unsigned)fb->h) continue;
-        const uint8_t *row = em->rgba + (size_t)y * (size_t)em->size * 4u;
-        for (int x = 0; x < em->size; x++) {
+        float row_vis = (fill_u >= 0.999f) ? 1.0f : smoothstep(cut_y - feather, cut_y + feather * 0.35f, (float)y);
+        if (row_vis <= 0.002f) continue;
+
+        const uint8_t *row = m->rgba + (size_t)y * (size_t)m->size * 4u;
+        for (int x = 0; x < m->size; x++) {
             uint8_t a8 = row[x * 4 + 3];
             if (!a8) continue;
             int dx = ox + x;
             if ((unsigned)dx >= (unsigned)fb->w) continue;
-            float a = ((float)a8 / 255.0f) * alpha;
+
+            float a = ((float)a8 / 255.0f) * row_vis * alpha;
             float sr = (float)row[x * 4 + 0];
             float sg = (float)row[x * 4 + 1];
             float sb = (float)row[x * 4 + 2];
-            uint8_t *p = fb->buf + (size_t)dy * (size_t)fb->stride + (size_t)dx * (size_t)fb->bytes_pp;
-            if (fb->fast_bgra32) {
-                p[0] = (uint8_t)((float)p[0] * (1.0f - a) + sb * a + 0.5f);
-                p[1] = (uint8_t)((float)p[1] * (1.0f - a) + sg * a + 0.5f);
-                p[2] = (uint8_t)((float)p[2] * (1.0f - a) + sr * a + 0.5f);
-                p[3] = 0xFF;
-            } else {
-                blend_pixel_add(fb, dx, dy, sr * a, sg * a, sb * a);
+
+            /* Subtle sweeping studio glass glint */
+            if (sheen_pos > -0.5f && sheen_pos < 1.5f) {
+                float u = ((float)x + (float)y * 0.45f) / ((float)m->size * 1.45f);
+                float dist = u - sheen_pos;
+                float glint = expf(-(dist * dist) * 65.0f) * 0.24f;
+                sr += 180.0f * glint;
+                sg += 255.0f * glint;
+                sb += 225.0f * glint;
             }
+
+            blend_pixel_over(fb, dx, dy, sr, sg, sb, a);
         }
     }
 }
 
-/* Signed distance to circular arc centered at (cx,cy), radius rad, excluding gap around angle 0 (+/- half_gap_rad) */
+/* ---- Precomputed Rounded-Square Perimeter Path for Precision Dual-Laser Trace ---- */
+#define PERIM_HALF_N 128
+
+static void build_half_perimeter(float S, float cr, float rx[PERIM_HALF_N + 1], float ry[PERIM_HALF_N + 1]) {
+    /* Traces right half clockwise from top-center (0, -S) to bottom-center (0, +S).
+     * Left half is exact horizontal mirror (-rx[i], ry[i]). */
+    float straight_top = S - cr;
+    float arc_len = 0.5f * (float)M_PI * cr;
+    float straight_side = 2.0f * (S - cr);
+    float total_len = straight_top + arc_len + straight_side + arc_len + straight_top;
+
+    for (int i = 0; i <= PERIM_HALF_N; i++) {
+        float s = total_len * ((float)i / (float)PERIM_HALF_N);
+        float px, py;
+        if (s <= straight_top) {
+            px = s;
+            py = -S;
+        } else if (s <= straight_top + arc_len) {
+            float ang = -0.5f * (float)M_PI + (s - straight_top) / cr;
+            px = (S - cr) + cosf(ang) * cr;
+            py = -(S - cr) + sinf(ang) * cr;
+        } else if (s <= straight_top + arc_len + straight_side) {
+            px = S;
+            py = -(S - cr) + (s - straight_top - arc_len);
+        } else if (s <= straight_top + arc_len + straight_side + arc_len) {
+            float ang = (s - straight_top - arc_len - straight_side) / cr;
+            px = (S - cr) + cosf(ang) * cr;
+            py = (S - cr) + sinf(ang) * cr;
+        } else {
+            float rem = s - (straight_top + arc_len + straight_side + arc_len);
+            px = (S - cr) - rem;
+            py = S;
+        }
+        rx[i] = px;
+        ry[i] = py;
+    }
+}
+
+/* ---- SDF Sub-Pixel Anti-Aliased Geometric Vector Font for "COLCHIX" ---- */
 static inline float sd_arc_c(float px, float py, float cx, float cy, float rad, float cos_gap, float sin_gap) {
     float x = px - cx;
     float y = fabsf(py - cy);
-    /* If point lies in the right-side opening wedge (x > 0 and angle < half_gap), distance is to arc endpoint */
     if (x > 0.0f && y * cos_gap < x * sin_gap) {
         float ex = rad * cos_gap;
         float ey = rad * sin_gap;
@@ -437,41 +573,33 @@ static inline float sd_arc_c(float px, float py, float cx, float cy, float rad, 
 }
 
 static float glyph_sdf(char ch, float u, float v) {
-    /* u in [0, w_norm], v in [0, 1] */
     float d = 1e6f;
     float t;
     switch (ch) {
         case 'C':
-            d = sd_arc_c(u, v, 0.48f, 0.50f, 0.44f, cosf(0.72f), sinf(0.72f));
+            d = sd_arc_c(u, v, 0.48f, 0.50f, 0.43f, cosf(0.72f), sinf(0.72f));
             break;
         case 'O':
-            d = fabsf(sqrtf((u - 0.48f) * (u - 0.48f) + (v - 0.50f) * (v - 0.50f)) - 0.44f);
+            d = fabsf(sqrtf((u - 0.48f) * (u - 0.48f) + (v - 0.50f) * (v - 0.50f)) - 0.43f);
             break;
         case 'L':
-            d = sd_segment(u, v, 0.14f, 0.06f, 0.14f, 0.94f);
-            t = sd_segment(u, v, 0.14f, 0.94f, 0.78f, 0.94f);
+            d = sd_segment(u, v, 0.14f, 0.07f, 0.14f, 0.93f);
+            t = sd_segment(u, v, 0.14f, 0.93f, 0.78f, 0.93f);
             if (t < d) d = t;
             break;
         case 'H':
-            d = sd_segment(u, v, 0.14f, 0.06f, 0.14f, 0.94f);
-            t = sd_segment(u, v, 0.80f, 0.06f, 0.80f, 0.94f);
+            d = sd_segment(u, v, 0.14f, 0.07f, 0.14f, 0.93f);
+            t = sd_segment(u, v, 0.80f, 0.07f, 0.80f, 0.93f);
             if (t < d) d = t;
             t = sd_segment(u, v, 0.14f, 0.50f, 0.80f, 0.50f);
             if (t < d) d = t;
             break;
         case 'I':
-            d = sd_segment(u, v, 0.18f, 0.06f, 0.18f, 0.94f);
+            d = sd_segment(u, v, 0.18f, 0.07f, 0.18f, 0.93f);
             break;
         case 'X':
-            d = sd_segment(u, v, 0.12f, 0.06f, 0.82f, 0.94f);
-            t = sd_segment(u, v, 0.82f, 0.06f, 0.12f, 0.94f);
-            if (t < d) d = t;
-            break;
-        case 'A':
-            d = sd_segment(u, v, 0.47f, 0.06f, 0.10f, 0.94f);
-            t = sd_segment(u, v, 0.47f, 0.06f, 0.84f, 0.94f);
-            if (t < d) d = t;
-            t = sd_segment(u, v, 0.24f, 0.66f, 0.70f, 0.66f);
+            d = sd_segment(u, v, 0.12f, 0.07f, 0.82f, 0.93f);
+            t = sd_segment(u, v, 0.82f, 0.07f, 0.12f, 0.93f);
             if (t < d) d = t;
             break;
         default:
@@ -483,7 +611,6 @@ static float glyph_sdf(char ch, float u, float v) {
 static float glyph_advance(char ch) {
     switch (ch) {
         case 'I': return 0.36f;
-        case ' ': return 0.52f;
         case 'L': return 0.86f;
         default:  return 0.96f;
     }
@@ -492,41 +619,33 @@ static float glyph_advance(char ch) {
 typedef struct {
     int w;
     int h;
-    uint8_t *alpha;  /* 0..255 coverage */
-    uint8_t *accent; /* 0 = crisp white (COLCHIX), 1 = ice-cyan (AI) */
+    uint8_t *alpha;
 } wordmark_t;
 
 static void build_wordmark(wordmark_t *wm, const char *text, float glyph_h) {
-    float tracking = 0.22f;
+    float tracking = 0.28f;
     float total_u = 0.0f;
     size_t len = strlen(text);
     for (size_t i = 0; i < len; i++) {
         total_u += glyph_advance(text[i]);
-        if (i + 1 < len && text[i] != ' ' && text[i + 1] != ' ') total_u += tracking;
+        if (i + 1 < len) total_u += tracking;
     }
 
     int pad = (int)ceilf(glyph_h * 0.20f) + 4;
     wm->w = (int)ceilf(total_u * glyph_h) + pad * 2;
     wm->h = (int)ceilf(glyph_h) + pad * 2;
     wm->alpha = (uint8_t *)calloc((size_t)wm->w * (size_t)wm->h, 1);
-    wm->accent = (uint8_t *)calloc((size_t)wm->w * (size_t)wm->h, 1);
-    if (!wm->alpha || !wm->accent) return;
+    if (!wm->alpha) return;
 
-    float stroke_half = 0.052f; /* clean refined geometric stroke thickness */
+    float stroke_half = 0.066f; /* crisp bold architectural weight */
     float aa_px = 1.15f / glyph_h;
 
     float cur_u = 0.0f;
-    int seen_space = 0;
     for (size_t i = 0; i < len; i++) {
         char ch = text[i];
         float adv = glyph_advance(ch);
-        if (ch == ' ') {
-            seen_space = 1;
-            cur_u += adv;
-            continue;
-        }
-        int gx0 = pad + (int)floorf((cur_u - 0.15f) * glyph_h);
-        int gx1 = pad + (int)ceilf((cur_u + adv + 0.15f) * glyph_h);
+        int gx0 = pad + (int)floorf((cur_u - 0.16f) * glyph_h);
+        int gx1 = pad + (int)ceilf((cur_u + adv + 0.16f) * glyph_h);
         int gy0 = pad - 2;
         int gy1 = pad + (int)ceilf(glyph_h) + 2;
         if (gx0 < 0) gx0 = 0;
@@ -543,43 +662,44 @@ static void build_wordmark(wordmark_t *wm, const char *text, float glyph_h) {
                 if (cov > 0.0f) {
                     size_t idx = (size_t)y * (size_t)wm->w + (size_t)x;
                     uint8_t c8 = (uint8_t)(cov * 255.0f + 0.5f);
-                    if (c8 > wm->alpha[idx]) {
-                        wm->alpha[idx] = c8;
-                        wm->accent[idx] = (uint8_t)(seen_space ? 1 : 0);
-                    }
+                    if (c8 > wm->alpha[idx]) wm->alpha[idx] = c8;
                 }
             }
         }
-        cur_u += adv;
-        if (i + 1 < len && text[i + 1] != ' ') cur_u += tracking;
+        cur_u += adv + tracking;
     }
 }
 
-static void blit_wordmark(fb_ctx_t *fb, const wordmark_t *wm, int ox, int oy, float alpha) {
+static void blit_wordmark_shimmer(fb_ctx_t *fb, const wordmark_t *wm, int ox, int oy,
+                                  float alpha, float glint_pos) {
     if (!wm->alpha || alpha <= 0.002f) return;
+    float inv_w = 1.0f / (float)(wm->w > 1 ? wm->w : 1);
     for (int y = 0; y < wm->h; y++) {
         int dy = oy + y;
         if ((unsigned)dy >= (unsigned)fb->h) continue;
         const uint8_t *arow = wm->alpha + (size_t)y * (size_t)wm->w;
-        const uint8_t *crow = wm->accent + (size_t)y * (size_t)wm->w;
         for (int x = 0; x < wm->w; x++) {
             uint8_t a8 = arow[x];
             if (!a8) continue;
             int dx = ox + x;
             if ((unsigned)dx >= (unsigned)fb->w) continue;
             float a = ((float)a8 / 255.0f) * alpha;
-            if (crow[x]) {
-                /* Colchix bright emerald accent for "AI" */
-                blend_pixel_add(fb, dx, dy, 46.0f * a, 229.0f * a, 165.0f * a);
-            } else {
-                /* Crisp pure white for "COLCHIX" */
-                blend_pixel_add(fb, dx, dy, 245.0f * a, 255.0f * a, 250.0f * a);
+            float r = 238.0f, g = 250.0f, b = 245.0f;
+            if (glint_pos > -0.35f && glint_pos < 1.35f) {
+                float u = (float)x * inv_w;
+                float dist = u - glint_pos;
+                float s = expf(-(dist * dist) * 55.0f);
+                /* Luminous emerald-white sweep across COLCHIX */
+                r = r * (1.0f - 0.55f * s) + 120.0f * s;
+                g = g + (255.0f - g) * s;
+                b = b * (1.0f - 0.15f * s) + 45.0f * s;
             }
+            blend_pixel_over(fb, dx, dy, r, g, b, a);
         }
     }
 }
 
-/* ---- Compact 5x7 Bitmap Font for Subtle Hardware Telemetry Line ---- */
+/* ---- Full 5x7 Bitmap Font (A-Z, 0-9, punctuation) for Quote & Telemetry ---- */
 static void get_glyph_5x7(char c, uint8_t rows[7]) {
     memset(rows, 0, 7);
     switch (c) {
@@ -592,12 +712,14 @@ static void get_glyph_5x7(char c, uint8_t rows[7]) {
         case 'G': { uint8_t g[7]={0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}; memcpy(rows,g,7); break; }
         case 'H': { uint8_t g[7]={0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
         case 'I': { uint8_t g[7]={0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}; memcpy(rows,g,7); break; }
+        case 'J': { uint8_t g[7]={0x07,0x02,0x02,0x02,0x02,0x12,0x0C}; memcpy(rows,g,7); break; }
         case 'K': { uint8_t g[7]={0x11,0x12,0x14,0x18,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
         case 'L': { uint8_t g[7]={0x10,0x10,0x10,0x10,0x10,0x10,0x1F}; memcpy(rows,g,7); break; }
         case 'M': { uint8_t g[7]={0x11,0x1B,0x15,0x15,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
         case 'N': { uint8_t g[7]={0x11,0x19,0x15,0x13,0x11,0x11,0x11}; memcpy(rows,g,7); break; }
         case 'O': { uint8_t g[7]={0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; memcpy(rows,g,7); break; }
         case 'P': { uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}; memcpy(rows,g,7); break; }
+        case 'Q': { uint8_t g[7]={0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}; memcpy(rows,g,7); break; }
         case 'R': { uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}; memcpy(rows,g,7); break; }
         case 'S': { uint8_t g[7]={0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; memcpy(rows,g,7); break; }
         case 'T': { uint8_t g[7]={0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
@@ -606,24 +728,32 @@ static void get_glyph_5x7(char c, uint8_t rows[7]) {
         case 'W': { uint8_t g[7]={0x11,0x11,0x11,0x15,0x15,0x1B,0x11}; memcpy(rows,g,7); break; }
         case 'X': { uint8_t g[7]={0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}; memcpy(rows,g,7); break; }
         case 'Y': { uint8_t g[7]={0x11,0x11,0x0A,0x04,0x04,0x04,0x04}; memcpy(rows,g,7); break; }
+        case 'Z': { uint8_t g[7]={0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}; memcpy(rows,g,7); break; }
         case '0': { uint8_t g[7]={0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}; memcpy(rows,g,7); break; }
         case '1': { uint8_t g[7]={0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}; memcpy(rows,g,7); break; }
         case '2': { uint8_t g[7]={0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}; memcpy(rows,g,7); break; }
+        case '3': { uint8_t g[7]={0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}; memcpy(rows,g,7); break; }
         case '4': { uint8_t g[7]={0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}; memcpy(rows,g,7); break; }
+        case '5': { uint8_t g[7]={0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}; memcpy(rows,g,7); break; }
         case '6': { uint8_t g[7]={0x0E,0x10,0x10,0x1E,0x11,0x11,0x0E}; memcpy(rows,g,7); break; }
+        case '7': { uint8_t g[7]={0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; memcpy(rows,g,7); break; }
+        case '8': { uint8_t g[7]={0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; memcpy(rows,g,7); break; }
+        case '9': { uint8_t g[7]={0x0E,0x11,0x11,0x0F,0x01,0x01,0x0E}; memcpy(rows,g,7); break; }
+        case '\'': { uint8_t g[7]={0x04,0x04,0x08,0x00,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
+        case '"': { uint8_t g[7]={0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
         case '_': { uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x00,0x1F}; memcpy(rows,g,7); break; }
         case '-': { uint8_t g[7]={0x00,0x00,0x00,0x1F,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
-        case '.': { uint8_t g[7]={0x00,0x00,0x00,0x04,0x00,0x00,0x00}; memcpy(rows,g,7); break; } /* middle dot */
+        case '.': { uint8_t g[7]={0x00,0x00,0x00,0x04,0x00,0x00,0x00}; memcpy(rows,g,7); break; }
         default: break;
     }
 }
 
-static void draw_telemetry(fb_ctx_t *fb, const char *str, int cx, int y_top,
-                           int scale, float r, float g, float b, float alpha) {
+static void draw_bitmap_text(fb_ctx_t *fb, const char *str, int cx, int y_top,
+                             int scale, int spacing, float r, float g, float b, float alpha) {
     if (alpha <= 0.002f) return;
     size_t len = strlen(str);
-    int char_step = 7 * scale;
-    int total_w = (int)len * char_step - 2 * scale;
+    int char_step = (5 + spacing) * scale;
+    int total_w = (int)len * char_step - spacing * scale;
     int start_x = cx - total_w / 2;
 
     for (size_t i = 0; i < len; i++) {
@@ -637,8 +767,8 @@ static void draw_telemetry(fb_ctx_t *fb, const char *str, int cx, int y_top,
                 if (bits & (1u << (4 - rx))) {
                     for (int sy = 0; sy < scale; sy++) {
                         for (int sx = 0; sx < scale; sx++) {
-                            blend_pixel_add(fb, gx + rx * scale + sx, y_top + ry * scale + sy,
-                                            r * alpha, g * alpha, b * alpha);
+                            blend_pixel_over(fb, gx + rx * scale + sx, y_top + ry * scale + sy,
+                                             r, g, b, alpha);
                         }
                     }
                 }
@@ -655,75 +785,48 @@ static void draw_divider(fb_ctx_t *fb, int cx, int y, int half_w,
         float norm = 1.0f - fabsf((float)dx) / (float)half_w;
         float a = norm * norm * alpha;
         blend_pixel_add(fb, cx + dx, y, r * a, g * a, b * a);
+        blend_pixel_add(fb, cx + dx, y + 1, r * a * 0.45f, g * a * 0.45f, b * a * 0.45f);
     }
 }
 
-/* Neural constellation nodes */
-#define INNER_NODES 8
-#define OUTER_NODES 16
-#define TOTAL_NODES (1 + INNER_NODES + OUTER_NODES)
+/* Minimal macOS/SteamOS-style emerald pill progress track */
+static void draw_progress_bar(fb_ctx_t *fb, int cx, int y_mid, int width, int height,
+                              float progress, float alpha) {
+    if (alpha <= 0.002f || width < 10) return;
+    int x0 = cx - width / 2;
+    int y0 = y_mid - height / 2;
+    int fill_w = (int)((float)width * clampf(progress, 0.0f, 1.0f) + 0.5f);
 
-typedef struct {
-    float sx, sy;   /* initial scattered latent position (relative to center) */
-    float tx, ty;   /* converged precision target position (relative to center) */
-    float phase;
-    int ring;       /* 0 = center, 1 = inner, 2 = outer */
-} node_t;
-
-static float hash01(uint32_t x) {
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return (float)(x & 0xFFFFu) / 65535.0f;
-}
-
-static void init_nodes(node_t nodes[TOTAL_NODES], float R) {
-    /* Node 0: Central nucleus */
-    nodes[0].tx = 0.0f;
-    nodes[0].ty = 0.0f;
-    nodes[0].sx = 0.0f;
-    nodes[0].sy = 0.0f;
-    nodes[0].phase = 0.0f;
-    nodes[0].ring = 0;
-
-    for (int i = 0; i < INNER_NODES; i++) {
-        int idx = 1 + i;
-        float a = (float)i * (2.0f * (float)M_PI / INNER_NODES) - (float)M_PI * 0.5f;
-        float r_t = R * 0.52f;
-        nodes[idx].tx = cosf(a) * r_t;
-        nodes[idx].ty = sinf(a) * r_t;
-        float sa = a + (hash01((uint32_t)idx * 17u + 3u) - 0.5f) * 1.15f;
-        float sr = R * (1.45f + hash01((uint32_t)idx * 31u + 7u) * 1.15f);
-        nodes[idx].sx = cosf(sa) * sr;
-        nodes[idx].sy = sinf(sa) * sr;
-        nodes[idx].phase = hash01((uint32_t)idx * 43u) * 6.28f;
-        nodes[idx].ring = 1;
+    for (int dy = 0; dy < height; dy++) {
+        int py = y0 + dy;
+        for (int dx = 0; dx < width; dx++) {
+            int px = x0 + dx;
+            if (dx < fill_w) {
+                float u = (float)dx / (float)width;
+                float r = 12.0f + 34.0f * u;
+                float g = 148.0f + 81.0f * u;
+                float b = 108.0f + 57.0f * u;
+                blend_pixel_over(fb, px, py, r, g, b, alpha);
+            } else {
+                blend_pixel_over(fb, px, py, 16.0f, 44.0f, 34.0f, alpha * 0.85f);
+            }
+        }
     }
-
-    for (int i = 0; i < OUTER_NODES; i++) {
-        int idx = 1 + INNER_NODES + i;
-        float a = (float)i * (2.0f * (float)M_PI / OUTER_NODES) - (float)M_PI * 0.5f;
-        float r_t = R * 1.00f;
-        nodes[idx].tx = cosf(a) * r_t;
-        nodes[idx].ty = sinf(a) * r_t;
-        float sa = a + (hash01((uint32_t)idx * 23u + 11u) - 0.5f) * 1.35f;
-        float sr = R * (1.85f + hash01((uint32_t)idx * 37u + 19u) * 1.65f);
-        nodes[idx].sx = cosf(sa) * sr;
-        nodes[idx].sy = sinf(sa) * sr;
-        nodes[idx].phase = hash01((uint32_t)idx * 59u) * 6.28f;
-        nodes[idx].ring = 2;
+    if (fill_w > 2 && fill_w < width) {
+        draw_spark(fb, (float)(x0 + fill_w), (float)y_mid,
+                   (float)height * 0.7f, (float)height * 3.8f,
+                   240.0f, 255.0f, 248.0f,
+                   46.0f, 229.0f, 165.0f, alpha * 0.85f);
     }
 }
 
 static void usage(void) {
     printf("Usage: colchix-splash [--duration MS] [--no-tty-lock] [--help]\n");
-    printf("60 FPS native /dev/fb0 Neural Convergence boot splash for Colchix AI.\n");
+    printf("60 FPS native /dev/fb0 Monolith Ignition boot splash for Colchix AI.\n");
 }
 
 int main(int argc, char **argv) {
-    double duration = 1.85;
+    double duration = 3.80;
     int lock_tty = 1;
 
     for (int i = 1; i < argc; i++) {
@@ -731,13 +834,13 @@ int main(int argc, char **argv) {
             usage();
             return 0;
         } else if (strcmp(argv[i], "--version") == 0) {
-            printf("colchix-splash 1.0 (Skylake AVX2 /dev/fb0)\n");
+            printf("colchix-splash 2.0 (Colchix Monolith Ignition / Skylake AVX2 /dev/fb0)\n");
             return 0;
         } else if (strcmp(argv[i], "--no-tty-lock") == 0) {
             lock_tty = 0;
         } else if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) {
             int ms = atoi(argv[++i]);
-            if (ms >= 300 && ms <= 10000) duration = (double)ms / 1000.0;
+            if (ms >= 500 && ms <= 15000) duration = (double)ms / 1000.0;
         }
     }
 
@@ -751,7 +854,7 @@ int main(int argc, char **argv) {
     sigaction(SIGALRM, &sa, NULL);
 
     /* Hard watchdog so boot can NEVER hang even under slow emulation */
-    alarm((unsigned int)ceil(duration) + 2u);
+    alarm((unsigned int)ceil(duration) + 4u);
 
     g_fb_fd = open("/dev/fb0", O_RDWR);
     if (g_fb_fd < 0) {
@@ -790,7 +893,6 @@ int main(int argc, char **argv) {
     g_frame_bytes = (size_t)fb.stride * (size_t)fb.h;
     g_fb_map_len = finfo.smem_len > g_frame_bytes ? (size_t)finfo.smem_len : g_frame_bytes;
 
-    /* Optional mmap fallback if pwrite is unavailable on a non-DRM fbdev driver */
     g_fb_mem = (uint8_t *)mmap(NULL, g_fb_map_len, PROT_READ | PROT_WRITE, MAP_SHARED, g_fb_fd, 0);
     if (g_fb_mem == MAP_FAILED) {
         g_fb_mem = NULL;
@@ -819,155 +921,182 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Precompute layout scaled cleanly to actual panel resolution */
+    /* Precompute layout scaled cleanly to panel resolution */
     float min_dim = (float)(fb.w < fb.h ? fb.w : fb.h);
     float cx = (float)fb.w * 0.5f;
-    float cy = (float)fb.h * 0.415f;
-    float R = min_dim * 0.145f;
+    float cy = (float)fb.h * 0.37f;
+    float S = clampf(min_dim * 0.125f, 54.0f, 160.0f);
 
-    node_t nodes[TOTAL_NODES];
-    init_nodes(nodes, R);
+    aura_t aura;
+    build_ambient_aura(&aura, (int)cx, (int)cy, S * 2.55f);
 
-    float word_h = clampf(min_dim * 0.052f, 24.0f, 84.0f);
+    monolith_t mono;
+    build_monolith_body(&mono, S);
+
+    float perim_rx[PERIM_HALF_N + 1];
+    float perim_ry[PERIM_HALF_N + 1];
+    build_half_perimeter(S, mono.cr, perim_rx, perim_ry);
+
+    float word_h = clampf(min_dim * 0.056f, 24.0f, 84.0f);
     wordmark_t wm;
-    build_wordmark(&wm, "COLCHIX AI", word_h);
-    emblem_t em;
-    build_colchix_emblem(&em, R);
+    build_wordmark(&wm, "COLCHIX", word_h);
 
-    int sub_scale = (min_dim >= 1300.0f) ? 3 : ((min_dim >= 900.0f) ? 2 : 1);
-    int word_y = (int)(cy + R * 1.42f);
+    int quote_scale = (min_dim >= 1300.0f) ? 3 : ((min_dim >= 700.0f) ? 2 : 1);
+    int sub_scale = (min_dim >= 900.0f) ? 2 : 1;
+    int word_y = (int)(cy + S + min_dim * 0.055f);
     int div_y = word_y + wm.h + (int)(min_dim * 0.012f);
-    int sub_y = div_y + (int)(min_dim * 0.022f);
-    int div_hw = (int)(R * 1.55f);
+    int quote_y = div_y + (int)(min_dim * 0.028f);
+    int div_hw = (int)(S * 1.45f);
+    int bar_y = (int)((float)fb.h * 0.855f);
+    int bar_w = (int)(min_dim * 0.34f);
+    int bar_h = (min_dim >= 900.0f) ? 4 : 3;
+    int sub_y = bar_y + (int)(min_dim * 0.026f);
+
+    float arm = S * 0.44f;
+    float bar_reach = S * 0.37f;
+    float x_r = S * 0.072f;
+    float b_r = S * 0.032f;
 
     double t_start = now_sec();
     const double frame_dt = 1.0 / 60.0;
-
-    float cur_x[TOTAL_NODES];
-    float cur_y[TOTAL_NODES];
 
     while (!g_stop) {
         double frame_begin = now_sec();
         double elapsed = frame_begin - t_start;
         if (elapsed >= duration) break;
 
-        /* Normalized timeline u in [0, 1] scaled against 1.85s reference choreography */
+        /* Normalized timeline scaled to 3.80s reference choreography */
         float u = (float)(elapsed / duration);
-        float t = u * 1.85f;
+        float t = u * 3.80f;
 
-        /* Global master envelope: fast crisp fade-in, smooth fade-out at end */
-        float master = smoothstep(0.0f, 0.12f, t) * (1.0f - smoothstep(1.56f, 1.85f, t));
+        /* Graceful fade-in (0.00 -> 0.25s) and calm fade-out (3.25 -> 3.80s) */
+        float master = smoothstep(0.0f, 0.25f, t) * (1.0f - smoothstep(3.25f, 3.80f, t));
 
-        /* Clear off-screen back-buffer to pure black */
+        /* Clear backbuffer to deep OLED black */
         memset(g_backbuf, 0, g_frame_bytes);
 
-        /* Phase 1: Neural node convergence (0.00s -> 0.72s) */
-        float conv = ease_out_cubic(t / 0.72f);
-        float rot = (1.0f - conv) * 0.48f + t * 0.045f;
-        float cos_r = cosf(rot);
-        float sin_r = sinf(rot);
+        /* Ambient obsidian-emerald studio backdrop gently breathing behind monolith */
+        float aura_breath = 0.85f + 0.15f * sinf(t * 2.1f);
+        float aura_env = smoothstep(0.05f, 1.35f, t) * aura_breath * master;
+        blit_ambient_aura(&fb, &aura, aura_env);
 
-        for (int i = 0; i < TOTAL_NODES; i++) {
-            float lx = nodes[i].sx + (nodes[i].tx - nodes[i].sx) * conv;
-            float ly = nodes[i].sy + (nodes[i].ty - nodes[i].sy) * conv;
-            cur_x[i] = cx + lx * cos_r - ly * sin_r;
-            cur_y[i] = cy + lx * sin_r + ly * cos_r;
+        /* Act I: Filled Colchix emerald glass monolith rises smoothly inside the laser frame (0.58s -> 1.35s) */
+        float fill_u = ease_in_out_cubic((t - 0.58f) / 0.77f);
+        float mono_sheen = (t >= 1.75f && t <= 2.95f) ? ((t - 1.75f) / 1.20f) * 1.6f - 0.3f : -1.0f;
+        if (fill_u > 0.002f) {
+            blit_monolith_fill(&fb, &mono, (int)cx, (int)cy, fill_u, mono_sheen, master);
         }
 
-        /* Precision geometric guide rings fade in as constellation locks (Colchix emerald) */
-        float ring_a = smoothstep(0.35f, 0.85f, t) * 0.26f * master;
-        draw_ring(&fb, cx, cy, R, 1.1f, 46.0f, 229.0f, 165.0f, ring_a);
-        draw_ring(&fb, cx, cy, R * 0.52f, 0.9f, 9.0f, 135.0f, 98.0f, ring_a * 0.85f);
+        /* Act I: Dual symmetric laser outline etching around rounded square (0.00s -> 1.20s, fades gently into rim) */
+        float trace_u = ease_in_out_cubic(t / 1.08f);
+        float laser_a = (1.0f - smoothstep(1.05f, 1.75f, t) * 0.78f) * master;
+        if (trace_u > 0.002f && laser_a > 0.004f) {
+            float max_f = trace_u * (float)PERIM_HALF_N;
+            int max_i = (int)floorf(max_f);
+            float frac = max_f - (float)max_i;
+            float stroke_r = clampf(S * 0.018f, 1.4f, 3.0f);
 
-        /* Neural synapse edges (inner ring, outer ring, inner<->outer, center<->inner) */
-        float link_a = smoothstep(0.22f, 0.78f, t) * master;
-        float pulse_boost = 1.0f + 0.75f * expf(-powf((t - 0.82f) / 0.16f, 2.0f));
-        if (link_a > 0.005f) {
-            for (int i = 0; i < INNER_NODES; i++) {
-                int a_idx = 1 + i;
-                int b_idx = 1 + ((i + 1) % INNER_NODES);
-                /* Center to inner */
-                draw_line_aa(&fb, cur_x[0], cur_y[0], cur_x[a_idx], cur_y[a_idx],
-                             46.0f, 229.0f, 165.0f, link_a * 0.36f * pulse_boost);
-                /* Inner ring polygon */
-                draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[b_idx], cur_y[b_idx],
-                             16.0f, 170.0f, 125.0f, link_a * 0.28f * pulse_boost);
-                /* Inner to two nearest outer nodes */
-                int o1 = 1 + INNER_NODES + (i * 2);
-                int o2 = 1 + INNER_NODES + ((i * 2 + 1) % OUTER_NODES);
-                int o0 = 1 + INNER_NODES + ((i * 2 + OUTER_NODES - 1) % OUTER_NODES);
-                draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o1], cur_y[o1],
-                             46.0f, 229.0f, 165.0f, link_a * 0.30f * pulse_boost);
-                draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o2], cur_y[o2],
-                             12.0f, 145.0f, 105.0f, link_a * 0.20f * pulse_boost);
-                draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o0], cur_y[o0],
-                             12.0f, 145.0f, 105.0f, link_a * 0.20f * pulse_boost);
+            for (int i = 0; i < max_i && i < PERIM_HALF_N; i++) {
+                float seg_age = (max_f - (float)i) / (float)PERIM_HALF_N;
+                float trail = 0.55f + 0.45f * expf(-seg_age * 5.0f);
+                draw_laser_segment(&fb,
+                                   cx + perim_rx[i], cy + perim_ry[i],
+                                   cx + perim_rx[i + 1], cy + perim_ry[i + 1],
+                                   stroke_r, 46.0f, 229.0f, 165.0f, laser_a * trail);
+                draw_laser_segment(&fb,
+                                   cx - perim_rx[i], cy + perim_ry[i],
+                                   cx - perim_rx[i + 1], cy + perim_ry[i + 1],
+                                   stroke_r, 46.0f, 229.0f, 165.0f, laser_a * trail);
             }
-            for (int i = 0; i < OUTER_NODES; i++) {
-                int a_idx = 1 + INNER_NODES + i;
-                int b_idx = 1 + INNER_NODES + ((i + 1) % OUTER_NODES);
-                draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[b_idx], cur_y[b_idx],
-                             18.0f, 165.0f, 120.0f, link_a * 0.20f);
-            }
-        }
-
-        /* Phase 2: Radial inference pulse outward (0.70s -> 1.38s) */
-        if (t >= 0.70f && t <= 1.42f) {
-            float pu = (t - 0.70f) / 0.68f;
-            float pr = ease_out_cubic(pu) * R * 2.35f;
-            float pa = (1.0f - pu) * (1.0f - pu) * 0.85f * master;
-            draw_ring(&fb, cx, cy, pr, clampf(R * 0.032f, 2.0f, 6.0f),
-                      46.0f, 229.0f, 165.0f, pa);
-            if (pu > 0.10f) {
-                float pu2 = (pu - 0.10f) / 0.90f;
-                float pr2 = ease_out_cubic(pu2) * R * 1.85f;
-                float pa2 = (1.0f - pu2) * (1.0f - pu2) * 0.40f * master;
-                draw_ring(&fb, cx, cy, pr2, clampf(R * 0.018f, 1.2f, 3.5f),
-                          200.0f, 255.0f, 235.0f, pa2);
+            /* Leading laser sparks while perimeter is actively tracing */
+            if (max_i < PERIM_HALF_N) {
+                float tx = perim_rx[max_i] + (perim_rx[max_i + 1] - perim_rx[max_i]) * frac;
+                float ty = perim_ry[max_i] + (perim_ry[max_i + 1] - perim_ry[max_i]) * frac;
+                draw_laser_segment(&fb, cx + perim_rx[max_i], cy + perim_ry[max_i],
+                                   cx + tx, cy + ty, stroke_r, 140.0f, 255.0f, 215.0f, laser_a);
+                draw_laser_segment(&fb, cx - perim_rx[max_i], cy + perim_ry[max_i],
+                                   cx - tx, cy + ty, stroke_r, 140.0f, 255.0f, 215.0f, laser_a);
+                float spark_i = (1.0f - smoothstep(0.95f, 1.0f, trace_u)) * master;
+                draw_spark(&fb, cx + tx, cy + ty, 2.8f, 16.0f,
+                           255.0f, 255.0f, 255.0f, 46.0f, 229.0f, 165.0f, spark_i);
+                draw_spark(&fb, cx - tx, cy + ty, 2.8f, 16.0f,
+                           255.0f, 255.0f, 255.0f, 46.0f, 229.0f, 165.0f, spark_i);
             }
         }
 
-        /* Render glowing neural nodes */
-        float node_scale = clampf(min_dim / 900.0f, 0.75f, 1.8f);
-        for (int i = 1; i < TOTAL_NODES; i++) {
-            float shimmer = 0.85f + 0.15f * sinf(t * 7.0f + nodes[i].phase);
-            float core_r = (nodes[i].ring == 1 ? 2.6f : 1.9f) * node_scale;
-            float halo_r = (nodes[i].ring == 1 ? 11.0f : 7.5f) * node_scale;
-            float inten = master * shimmer * (nodes[i].ring == 1 ? 0.95f : 0.78f);
-            draw_glow_node(&fb, cur_x[i], cur_y[i], core_r, halo_r,
-                           242.0f, 255.0f, 248.0f,
-                           36.0f, 215.0f, 155.0f, inten);
+        /* Act II: Single calm expanding rounded-square glass pulse when X locks at center (1.50s -> 2.55s) */
+        if (t >= 1.50f && t <= 2.60f) {
+            float pu = (t - 1.50f) / 1.05f;
+            float scale_p = 1.0f + ease_out_cubic(pu) * 0.44f;
+            float pa = (1.0f - pu) * (1.0f - pu) * 0.55f * master;
+            draw_rounded_box_ring(&fb, cx, cy, S * scale_p, mono.cr * scale_p,
+                                  clampf(S * 0.016f, 1.4f, 2.8f),
+                                  46.0f, 229.0f, 165.0f, pa);
         }
 
-        /* Central nucleus bloom + crisp Colchix emerald badge reveal */
-        float nuc_a = smoothstep(0.18f, 0.72f, t) * master;
-        float nuc_flash = 1.0f + 0.9f * expf(-powf((t - 0.74f) / 0.15f, 2.0f));
-        draw_glow_node(&fb, cur_x[0], cur_y[0],
-                       4.6f * node_scale, 30.0f * node_scale * (0.85f + 0.25f * nuc_flash),
-                       255.0f, 255.0f, 255.0f,
-                       46.0f, 229.0f, 165.0f, clampf(nuc_a * nuc_flash, 0.0f, 1.2f));
-
-        float em_a = smoothstep(0.62f, 0.96f, t) * master;
-        if (em_a > 0.002f) {
-            blit_emblem_alpha(&fb, &em, (int)cx, (int)cy, em_a);
+        /* Act II: Precision sage-mint horizontal center bar expands symmetrically under the X (1.48s -> 2.02s) */
+        float bar_u = ease_out_cubic((t - 1.48f) / 0.54f);
+        if (bar_u > 0.002f) {
+            float cur_bar = bar_reach * bar_u;
+            draw_capsule_over(&fb, cx - cur_bar, cy, cx + cur_bar, cy,
+                              b_r, 134.0f, 206.0f, 184.0f, master);
         }
 
-        /* Phase 3: Crisp "COLCHIX AI" vector wordmark + hardware telemetry bar */
-        float text_u = smoothstep(0.74f, 1.16f, t);
-        if (text_u > 0.002f) {
-            float slide = (1.0f - ease_out_cubic((t - 0.74f) / 0.42f)) * (min_dim * 0.016f);
-            int wx = (int)cx - wm.w / 2;
-            int wy = word_y + (int)slide;
-            blit_wordmark(&fb, &wm, wx, wy, text_u * master);
+        /* Act II: Crisp pure-white Colchix X draws smoothly across the monolith */
+        float x1_u = ease_in_out_cubic((t - 1.06f) / 0.54f);
+        if (x1_u > 0.002f) {
+            float ex = -arm + (2.0f * arm) * x1_u;
+            float ey = -arm + (2.0f * arm) * x1_u;
+            draw_capsule_over(&fb, cx - arm, cy - arm, cx + ex, cy + ey,
+                              x_r, 252.0f, 255.0f, 254.0f, master);
+            if (x1_u < 0.98f) {
+                draw_spark(&fb, cx + ex, cy + ey, 3.0f, 18.0f,
+                           255.0f, 255.0f, 255.0f, 46.0f, 229.0f, 165.0f, (1.0f - x1_u) * 0.9f * master);
+            }
+        }
 
-            float div_u = smoothstep(0.84f, 1.22f, t);
+        float x2_u = ease_in_out_cubic((t - 1.24f) / 0.54f);
+        if (x2_u > 0.002f) {
+            float ex = arm - (2.0f * arm) * x2_u;
+            float ey = -arm + (2.0f * arm) * x2_u;
+            draw_capsule_over(&fb, cx + arm, cy - arm, cx + ex, cy + ey,
+                              x_r, 252.0f, 255.0f, 254.0f, master);
+            if (x2_u < 0.98f) {
+                draw_spark(&fb, cx + ex, cy + ey, 3.0f, 18.0f,
+                           255.0f, 255.0f, 255.0f, 46.0f, 229.0f, 165.0f, (1.0f - x2_u) * 0.9f * master);
+            }
+        }
+
+        /* Act III: Bold geometric "COLCHIX" wordmark + sweeping shimmer + startup quote */
+        float wm_u = smoothstep(1.76f, 2.38f, t);
+        if (wm_u > 0.002f) {
+            float slide = (1.0f - ease_out_cubic((t - 1.76f) / 0.62f)) * (min_dim * 0.018f);
+            float glint_pos = (t >= 2.18f && t <= 3.15f) ? ((t - 2.18f) / 0.97f) * 1.6f - 0.3f : -1.0f;
+            blit_wordmark_shimmer(&fb, &wm, (int)cx - wm.w / 2, word_y + (int)slide,
+                                  wm_u * master, glint_pos);
+        }
+
+        float div_u = smoothstep(2.02f, 2.58f, t);
+        if (div_u > 0.002f) {
             draw_divider(&fb, (int)cx, div_y, (int)((float)div_hw * ease_out_cubic(div_u)),
-                         46.0f, 229.0f, 165.0f, div_u * 0.55f * master);
+                         46.0f, 229.0f, 165.0f, div_u * 0.65f * master);
+        }
 
-            float sub_u = smoothstep(0.90f, 1.28f, t);
-            draw_telemetry(&fb, "COLCHIX_OS  .  THEMIS  .  AVX2 16G  .  LOCAL-FIRST",
-                           (int)cx, sub_y, sub_scale,
-                           132.0f, 178.0f, 160.0f, sub_u * master);
+        float q_u = smoothstep(2.18f, 2.78f, t);
+        if (q_u > 0.002f) {
+            draw_bitmap_text(&fb, "\"WHERE NO QUESTION CAN'T GO UNANSWERED\"",
+                             (int)cx, quote_y, quote_scale, 2,
+                             168.0f, 228.0f, 206.0f, q_u * master);
+        }
+
+        /* Minimal bottom emerald boot progress track & hardware telemetry */
+        float bar_env = smoothstep(0.32f, 0.85f, t) * master;
+        float bar_prog = ease_in_out_cubic((t - 0.32f) / 2.85f);
+        if (bar_env > 0.002f) {
+            draw_progress_bar(&fb, (int)cx, bar_y, bar_w, bar_h, bar_prog, bar_env * 0.92f);
+            draw_bitmap_text(&fb, "COLCHIX_OS  .  THEMIS  .  SKYLAKE AVX2  .  LOCAL-FIRST",
+                             (int)cx, sub_y, sub_scale, 2,
+                             102.0f, 146.0f, 130.0f, bar_env * 0.88f);
         }
 
         /* Present off-screen back-buffer via pwrite() + FBIOPAN_DISPLAY (triggers i915drmfb FBC flush) */
@@ -1004,8 +1133,8 @@ int main(int argc, char **argv) {
     }
 
     free(wm.alpha);
-    free(wm.accent);
-    free(em.rgba);
+    free(mono.rgba);
+    free(aura.inten);
     cleanup_all();
     return 0;
 }
