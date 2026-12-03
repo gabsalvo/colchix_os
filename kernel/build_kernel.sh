@@ -2,6 +2,7 @@
 # SKYLAKE-LLM-840G3 — Monolithic Linux 6.12 LTS Kernel Builder
 # Target: HP EliteBook 840 G3 (Intel Core i5-6200U Skylake 2C/4T, UEFI EFI_STUB)
 set -euo pipefail
+trap 'echo "[kernel] ERROR: build_kernel.sh failed at line $LINENO (exit code $?)" >&2' ERR
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache/sources}"
@@ -58,6 +59,13 @@ declare -a EXTRA_FW_LIST=()
 stage_fw_file() {
     local src="$1"
     local rel="$2"
+    local real_src
+    real_src="$(readlink -f "$src")"
+    if [[ ! -f "$real_src" ]]; then
+        echo "[kernel] ERROR: Firmware source does not resolve to a regular file: $src -> $real_src" >&2
+        return 1
+    fi
+
     # Strip compression suffix for uncompressed built-in firmware blob
     rel="${rel%.zst}"
     rel="${rel%.xz}"
@@ -70,18 +78,18 @@ stage_fw_file() {
         return 0
     fi
 
-    case "$src" in
+    case "$real_src" in
         *.zst)
-            zstd -dq -c "$src" > "$dst"
+            zstd -d -c < "$real_src" > "$dst"
             ;;
         *.xz)
-            xz -d -c "$src" > "$dst"
+            xz -d -c < "$real_src" > "$dst"
             ;;
         *.gz)
-            gzip -d -c "$src" > "$dst"
+            gzip -d -c < "$real_src" > "$dst"
             ;;
         *)
-            cp -L "$src" "$dst"
+            cp "$real_src" "$dst"
             ;;
     esac
 
@@ -89,15 +97,15 @@ stage_fw_file() {
     echo "[kernel] Staged firmware: $rel ($(du -h "$dst" | cut -f1)) <- $src"
 }
 
-echo "[kernel] Discovering firmware in /lib/firmware ..."
+echo "[kernel] Discovering firmware in /lib/firmware/ ..."
 
 # 1. Intel Skylake DMC firmware (prefer skl_dmc_ver1_27.bin)
-SKL_DMC="$(find /lib/firmware/i915 -maxdepth 1 \( -type f -o -type l \) -name 'skl_dmc_ver1_27.bin*' 2>/dev/null | sort -V | head -n1 || true)"
+SKL_DMC="$(find /lib/firmware/i915/ -maxdepth 1 \( -type f -o -type l \) -name 'skl_dmc_ver1_27.bin*' 2>/dev/null | sort -V | head -n1 || true)"
 if [[ -z "$SKL_DMC" ]]; then
-    SKL_DMC="$(find /lib/firmware/i915 -maxdepth 1 \( -type f -o -type l \) -name 'skl_dmc_*.bin*' 2>/dev/null | sort -V | tail -n1 || true)"
+    SKL_DMC="$(find /lib/firmware/i915/ -maxdepth 1 \( -type f -o -type l \) -name 'skl_dmc_*.bin*' 2>/dev/null | sort -V | tail -n1 || true)"
 fi
 if [[ -z "$SKL_DMC" ]]; then
-    echo "[kernel] ERROR: Skylake DMC firmware (i915/skl_dmc_ver1_27.bin) not found in /lib/firmware/i915!" >&2
+    echo "[kernel] ERROR: Skylake DMC firmware (i915/skl_dmc_ver1_27.bin) not found in /lib/firmware/i915/!" >&2
     exit 1
 fi
 stage_fw_file "$SKL_DMC" "i915/$(basename "$SKL_DMC")"
@@ -107,9 +115,10 @@ stage_fw_file "$SKL_DMC" "i915/$(basename "$SKL_DMC")"
 IWL8000_MAX="$(grep -hE '#define\s+IWL8000_UCODE_API_MAX\s+[0-9]+' "$SRC_DIR"/drivers/net/wireless/intel/iwlwifi/cfg/*.c 2>/dev/null | awk '{print $3}' | head -n1 || true)"
 echo "[kernel] Kernel IWL8000_UCODE_API_MAX=${IWL8000_MAX:-unknown}"
 
-mapfile -t IWL8000_FILES < <(find /lib/firmware -maxdepth 1 \( -type f -o -type l \) -name 'iwlwifi-8000C-*.ucode*' 2>/dev/null | sort -V)
+mapfile -t IWL8000_FILES < <(find /lib/firmware/ -maxdepth 1 \( -type f -o -type l \) -name 'iwlwifi-8000C-*.ucode*' 2>/dev/null | sort -V)
+echo "[kernel] Found ${#IWL8000_FILES[@]} iwlwifi-8000C firmware candidate(s)."
 if [[ "${#IWL8000_FILES[@]}" -eq 0 ]]; then
-    echo "[kernel] ERROR: No iwlwifi-8000C-*.ucode firmware found in /lib/firmware!" >&2
+    echo "[kernel] ERROR: No iwlwifi-8000C-*.ucode firmware found in /lib/firmware/!" >&2
     exit 1
 fi
 IWL8000_STAGED=0
@@ -124,7 +133,9 @@ if [[ -n "$IWL8000_MAX" ]]; then
 fi
 if [[ "$IWL8000_STAGED" -eq 0 ]]; then
     # Stage the highest available API version(s) (up to 2)
-    for f in "${IWL8000_FILES[@]: -2}"; do
+    start_idx=$(( ${#IWL8000_FILES[@]} > 2 ? ${#IWL8000_FILES[@]} - 2 : 0 ))
+    for (( i=start_idx; i<${#IWL8000_FILES[@]}; i++ )); do
+        f="${IWL8000_FILES[$i]}"
         stage_fw_file "$f" "$(basename "$f")"
     done
 fi
@@ -133,7 +144,8 @@ fi
 IWL7265_MAX="$(grep -hE '#define\s+IWL7265D_UCODE_API_MAX\s+[0-9]+' "$SRC_DIR"/drivers/net/wireless/intel/iwlwifi/cfg/*.c 2>/dev/null | awk '{print $3}' | head -n1 || true)"
 echo "[kernel] Kernel IWL7265D_UCODE_API_MAX=${IWL7265_MAX:-unknown}"
 
-mapfile -t IWL7265_FILES < <(find /lib/firmware -maxdepth 1 \( -type f -o -type l \) -name 'iwlwifi-7265D-*.ucode*' 2>/dev/null | sort -V)
+mapfile -t IWL7265_FILES < <(find /lib/firmware/ -maxdepth 1 \( -type f -o -type l \) -name 'iwlwifi-7265D-*.ucode*' 2>/dev/null | sort -V)
+echo "[kernel] Found ${#IWL7265_FILES[@]} iwlwifi-7265D firmware candidate(s)."
 if [[ "${#IWL7265_FILES[@]}" -gt 0 ]]; then
     IWL7265_STAGED=0
     if [[ -n "$IWL7265_MAX" ]]; then
@@ -146,9 +158,9 @@ if [[ "${#IWL7265_FILES[@]}" -gt 0 ]]; then
         done
     fi
     if [[ "$IWL7265_STAGED" -eq 0 ]]; then
-        for f in "${IWL7265_FILES[@]: -1}"; do
-            stage_fw_file "$f" "$(basename "$f")"
-        done
+        last_idx=$(( ${#IWL7265_FILES[@]} - 1 ))
+        f="${IWL7265_FILES[$last_idx]}"
+        stage_fw_file "$f" "$(basename "$f")"
     fi
 else
     echo "[kernel] WARNING: No iwlwifi-7265D-*.ucode found (optional CTO fallback)."
@@ -156,14 +168,15 @@ fi
 
 # 4. Regulatory DB (regulatory.db and regulatory.db.p7s if present)
 for regname in regulatory.db regulatory.db.p7s; do
-    REG_FILE="$(find /lib/firmware -maxdepth 1 \( -type f -o -type l \) -name "${regname}*" ! -name "${regname}.p7s*" 2>/dev/null | sort -V | head -n1 || true)"
     if [[ "$regname" == "regulatory.db.p7s" ]]; then
-        REG_FILE="$(find /lib/firmware -maxdepth 1 \( -type f -o -type l \) -name "regulatory.db.p7s*" 2>/dev/null | sort -V | head -n1 || true)"
+        REG_FILE="$(find /lib/firmware/ -maxdepth 1 \( -type f -o -type l \) -name "regulatory.db.p7s*" 2>/dev/null | sort -V | head -n1 || true)"
+    else
+        REG_FILE="$(find /lib/firmware/ -maxdepth 1 \( -type f -o -type l \) -name "regulatory.db*" ! -name "regulatory.db.p7s*" 2>/dev/null | sort -V | head -n1 || true)"
     fi
     if [[ -n "$REG_FILE" ]]; then
         stage_fw_file "$REG_FILE" "$(basename "$REG_FILE")"
     else
-        echo "[kernel] NOTE: $regname not found in /lib/firmware"
+        echo "[kernel] NOTE: $regname not found in /lib/firmware/"
     fi
 done
 
