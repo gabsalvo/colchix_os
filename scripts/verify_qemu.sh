@@ -217,23 +217,41 @@ try:
     print("[qemu-verify] Verified kernel cmdline OK.", flush=True)
 
     # 2. Assert idle OS RAM usage < 95 MB
+    # Note: MemAvailable subtracts Linux's static zone low-watermark reserve (~120 MB on 4 GB RAM),
+    # so compute standard Linux 'free -m' used RAM (MemTotal - MemFree - Buffers - Cached - SReclaimable)
+    # AND also verify strict unadjusted allocated RAM (MemTotal - MemFree) < 95 MB.
     print("[qemu-verify] [2/5] Checking idle OS RAM usage (< 95 MB)...", flush=True)
-    rc, meminfo = run_cmd("awk '/^(MemTotal|MemFree|MemAvailable):/ {print $1, $2}' /proc/meminfo")
+    rc, meminfo = run_cmd(
+        "awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable):/ {print $1, $2}' /proc/meminfo"
+    )
     assert rc == 0, f"Reading /proc/meminfo failed (rc={rc})"
     mem = {}
     for line in meminfo.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0].endswith(":"):
             mem[parts[0][:-1]] = int(parts[1])
-    used_mb = (mem["MemTotal"] - mem["MemAvailable"]) / 1024.0
+    alloc_mb = (mem["MemTotal"] - mem["MemFree"]) / 1024.0
+    used_mb = (
+        mem["MemTotal"]
+        - mem["MemFree"]
+        - mem.get("Buffers", 0)
+        - mem.get("Cached", 0)
+        - mem.get("SReclaimable", 0)
+    ) / 1024.0
     print(
         f"[qemu-verify] Memory: Total={mem['MemTotal']/1024:.1f} MB, "
-        f"Available={mem['MemAvailable']/1024:.1f} MB, "
-        f"Used={used_mb:.1f} MB",
+        f"Free={mem['MemFree']/1024:.1f} MB, "
+        f"Allocated(Total-Free)={alloc_mb:.1f} MB, "
+        f"Used(free -m)={used_mb:.1f} MB",
         flush=True,
     )
-    assert used_mb < 95.0, f"Idle RAM usage too high: {used_mb:.1f} MB (limit < 95 MB)"
-    print(f"[qemu-verify] PASS [2/5]: Idle OS RAM usage is {used_mb:.1f} MB (< 95 MB)!", flush=True)
+    assert used_mb < 95.0, f"Idle OS RAM usage too high: {used_mb:.1f} MB (limit < 95 MB)"
+    assert alloc_mb < 95.0, f"Total allocated RAM (incl. cache) too high: {alloc_mb:.1f} MB (limit < 95 MB)"
+    print(
+        f"[qemu-verify] PASS [2/5]: Idle OS RAM usage is {used_mb:.1f} MB "
+        f"(total allocated incl. cache: {alloc_mb:.1f} MB, limit < 95 MB)!",
+        flush=True,
+    )
 
     # 3. Assert /ram is tmpfs, / is ro, /data is ro, /data/bin is in $PATH
     print("[qemu-verify] [3/5] Checking mounts (/ ro, /data ro, /ram tmpfs) and $PATH...", flush=True)
