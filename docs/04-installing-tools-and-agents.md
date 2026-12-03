@@ -1,6 +1,12 @@
-# 04 — Adding Custom CLI Tools, Python Packages & Local Agents
+# 04 — Adding Custom CLI Tools, Packages, Python & Local Agents
 
-Colchix OS keeps `/` (`ROOT_RO`) permanently read-only and immutable. All user-installed tools, Python packages, and agent scripts live on Partition 3 (`/data`), which is mounted read-only by default and unlocked only while making changes.
+Colchix OS keeps `/` (`ROOT_RO`) permanently read-only and immutable (so `apk` is intentionally omitted from runtime). You have three clean ways to install packages and tools depending on what you need:
+
+| What You Need | Best Method | Persists Across Reboots? | Needs OS Rebuild? |
+| --- | --- | --- | --- |
+| **Python libraries & CLI apps** (`requests`, `httpx`, `mcp`, `aider`, etc.) | `pip install` inside `/data/venv` | Yes (`/data`) | No |
+| **Standalone CLI binaries** (Go, Rust, static C, or single Alpine musl tools) | Place in `/data/bin/` (first on `$PATH`) | Yes (`/data`) | No |
+| **System OS packages** (`git`, `tmux`, `htop`, `ripgrep`, `gcompat`, etc.) | Add package name to `rootfs/build_rootfs.sh` & push | Yes (`ROOT_RO`) | Yes (~2.5 min cached CI) |
 
 ---
 
@@ -97,7 +103,48 @@ python3 /data/scripts/my_agent.py
 
 ---
 
-## 5. Connecting a Local Tool-Calling Script / MCP Client with a YAML Allowlist
+## 5. Installing System OS Packages (Permanent via GitHub Actions or On-Device Extraction)
+
+### Option A — Bake Alpine Packages Permanently into `ROOT_RO` (Recommended for Multi-Library Tools)
+Because the kernel and `llama.cpp` stay cached in GitHub Actions, adding Alpine 3.23 packages takes only **~2.5 minutes**:
+
+1. Edit [`rootfs/build_rootfs.sh`](../rootfs/build_rootfs.sh) and append any Alpine 3.23 package names to the `apk --root /rootfs --initdb --no-cache add` list (for example `git`, `tmux`, `htop`, `ripgrep`, `gcompat`):
+   ```bash
+   apk --root /rootfs --initdb --no-cache add \
+       ...
+       e2fsprogs-extra \
+       git \
+       tmux \
+       htop
+   ```
+2. Commit and push to `main`:
+   ```bash
+   git add rootfs/build_rootfs.sh
+   git commit -m "Add git, tmux, htop to Alpine rootfs"
+   git push origin main
+   ```
+3. Download the updated `skylake-llm-840g3.img.xz` from the rolling `latest` GitHub Release.
+
+### Option B — Extract a Single Self-Contained Alpine Package Directly onto `/data/bin` (No Rebuild)
+Every Alpine `.apk` package in the `v3.23` repository is a standard `.tar.gz` archive. For small self-contained musl binaries (no extra shared libraries beyond `musl`/`libstdc++`/`libgcc`), you can pull and extract them directly on `themis`:
+
+```sh
+# Browse package filenames at https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/
+# Example: extract a single binary into /data/bin
+rw-data
+mkdir -p /tmp/pkg
+curl -fL "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/<package-name>.apk" \
+  | tar -xz -C /tmp/pkg
+cp /tmp/pkg/usr/bin/<binary> /data/bin/
+chmod 0755 /data/bin/<binary>
+ldd /data/bin/<binary>   # confirm no 'Error loading shared library' lines
+rm -rf /tmp/pkg
+ro-data
+```
+
+---
+
+## 6. Connecting a Local Tool-Calling Script / MCP Client with a YAML Allowlist
 
 Keep custom agents and MCP scripts constrained to explicit hostnames and local paths via a versioned allowlist file (`/data/scripts/config.yaml`).
 
