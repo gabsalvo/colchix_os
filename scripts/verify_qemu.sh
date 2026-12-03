@@ -201,11 +201,14 @@ def run_cmd(shell_cmd: str, timeout: int = cmd_timeout_s) -> tuple[int, str]:
 
 try:
     # 1. Wait for OVMF -> Linux EFI_STUB -> /sbin/init shell prompt
-    print("[qemu-verify] [1/5] Waiting for OVMF boot into custom /sbin/init shell...", flush=True)
-    read_until("skylake-llm:", boot_timeout_s, "shell prompt")
+    print("[qemu-verify] [1/5] Waiting for OVMF boot into custom /sbin/init shell (host: themis)...", flush=True)
+    read_until("themis:", boot_timeout_s, "shell prompt")
     read_until("# ", 15, "shell prompt terminator")
     time.sleep(1.0)
-    print("\n[qemu-verify] PASS [1/5]: Booted cleanly into /sbin/init with zero kernel panic!", flush=True)
+    print("\n[qemu-verify] PASS [1/5]: Booted cleanly into /sbin/init (themis) with zero kernel panic!", flush=True)
+
+    rc, host_out = run_cmd("hostname")
+    assert rc == 0 and host_out.strip() == "themis", f"Unexpected hostname: '{host_out}'"
 
     # Verify kernel version & cmdline (no i915.enable_psr=1, has i915.enable_dc=2)
     rc, cmdline = run_cmd("cat /proc/cmdline")

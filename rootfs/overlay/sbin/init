@@ -64,7 +64,7 @@ else
 fi
 
 # 4. Basic system identity & loopback networking
-hostname -F /etc/hostname 2>/dev/null || hostname skylake-llm
+hostname -F /etc/hostname 2>/dev/null || hostname themis
 ip link set lo up 2>/dev/null || true
 
 # 5. Skylake CPU, memory, HWP EPP & Intel RAPL power tuning (non-fatal for QEMU compatibility)
@@ -96,7 +96,7 @@ MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
 
 BANNER="
 ================================================================
-  COLCHIX AI — Bare-Minimum Skylake Local-First LLM Appliance
+  COLCHIX OS (colchix_os) — Host: $(hostname 2>/dev/null || echo themis)
   Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M tmpfs
 ================================================================
   Commands:

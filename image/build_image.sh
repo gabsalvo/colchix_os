@@ -68,7 +68,7 @@ echo "[image] Creating Part 3 (USER_DATA, ${DATA_SIZE_MIB} MiB ext4 stub)..."
 DATA_STUB_DIR="$WORK_DIR/data-stub"
 mkdir -p "$DATA_STUB_DIR/models" "$DATA_STUB_DIR/bin" "$DATA_STUB_DIR/scripts" "$DATA_STUB_DIR/ssh"
 cat > "$DATA_STUB_DIR/README.txt" <<'EOF'
-SKYLAKE-LLM-840G3 — USER_DATA Partition (/data)
+COLCHIX OS (colchix_os / host: themis) — USER_DATA Partition (/data)
 
 Directories:
   /data/models/   Store GGUF models here (active.gguf symlink is launched by start-llm).

@@ -69,7 +69,7 @@ echo "[export-ram] Mounting $USB_DEV at $MNT..."
 mount "$USB_DEV" "$MNT"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
-DEST="$MNT/skylake-out-${STAMP}"
+DEST="$MNT/themis-out-${STAMP}"
 mkdir -p "$DEST"
 
 echo "[export-ram] Copying /ram/out/* -> $DEST ..."

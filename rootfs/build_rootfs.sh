@@ -46,6 +46,8 @@ docker run --rm \
             libgomp \
             ca-certificates \
             python3 \
+            py3-pip \
+            file \
             curl \
             jq \
             openssl \
