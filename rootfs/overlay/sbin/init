@@ -107,11 +107,32 @@ MEM_USED_KB="$(( MEM_TOTAL_KB - MEM_FREE_KB - MEM_BUF_KB - MEM_CACHED_KB - MEM_S
 MEM_USED_MB="$(( MEM_USED_KB / 1024 ))"
 MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
 
+# ANSI colors for Colchix emerald green + bold white (pure 7-bit ASCII for universal VT font clarity)
+C_EM="$(printf '\033[1;32m')"
+C_MINT="$(printf '\033[0;32m')"
+C_WHT="$(printf '\033[1;37m')"
+C_DIM="$(printf '\033[0;37m')"
+C_RST="$(printf '\033[0m')"
+
 BANNER="
-================================================================
-  COLCHIX OS (colchix_os) — Host: $(hostname 2>/dev/null || echo themis)
-  Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M tmpfs
-================================================================
+${C_EM}                  .-------------------.${C_RST}
+${C_EM}                 /                     \\${C_RST}
+${C_EM}                |     ${C_WHT}\\           /${C_EM}     |${C_RST}
+${C_EM}                |       ${C_WHT}\\       /${C_EM}       |${C_RST}
+${C_EM}                |         ${C_WHT}\\   /${C_EM}         |${C_RST}
+${C_EM}                |     ${C_MINT}----- ${C_WHT}X ${C_MINT}-----${C_EM}     |${C_RST}
+${C_EM}                |         ${C_WHT}/   \\${C_EM}         |${C_RST}
+${C_EM}                |       ${C_WHT}/       \\${C_EM}       |${C_RST}
+${C_EM}                |     ${C_WHT}/           \\${C_EM}     |${C_RST}
+${C_EM}                 \\                     /${C_RST}
+${C_EM}                  '-------------------'${C_RST}
+${C_WHT}                     C O L C H I X${C_RST}
+${C_MINT}          \"Where no question can't go unanswered\"${C_RST}
+
+${C_DIM}================================================================${C_RST}
+  ${C_WHT}COLCHIX OS${C_RST} (colchix_os) | Host: ${C_EM}$(hostname 2>/dev/null || echo themis)${C_RST} | Keymap: it
+  Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M
+${C_DIM}================================================================${C_RST}
   Commands:
     wifi-connect <SSID> <PASS>              Connect Wi-Fi (iwd + dhcpcd)
     fetch-model --preset <name|all>         Download preset GGUF (--list-presets)
@@ -121,7 +142,8 @@ BANNER="
     export-ram [usb_part]                   Copy /ram/out/* to USB drive
     flash-to-ssd <device>                   Clone appliance to internal SSD
     ssh-toggle <on|off|status>              Optional ephemeral OpenSSH server
-================================================================
+    set-keymap <it|us|--list>               Switch console keyboard layout
+${C_DIM}================================================================${C_RST}
 "
 
 for cons in /dev/tty1 /dev/ttyS0; do

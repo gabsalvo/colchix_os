@@ -320,6 +320,108 @@ static inline float sd_segment(float px, float py, float ax, float ay, float bx,
     return sqrtf(dx * dx + dy * dy);
 }
 
+static inline float sd_rounded_box(float px, float py, float bx, float by, float r) {
+    float qx = fabsf(px) - bx + r;
+    float qy = fabsf(py) - by + r;
+    float ox = qx > 0.0f ? qx : 0.0f;
+    float oy = qy > 0.0f ? qy : 0.0f;
+    float inside = qx > qy ? qx : qy;
+    if (inside > 0.0f) inside = 0.0f;
+    return sqrtf(ox * ox + oy * oy) + inside - r;
+}
+
+/* Pre-rendered anti-aliased Colchix brand emblem (rounded emerald square + white X + center bar) */
+typedef struct {
+    int size;
+    uint8_t *rgba; /* 4 bytes per pixel: R, G, B, A (0..255) */
+} emblem_t;
+
+static void build_colchix_emblem(emblem_t *em, float radius) {
+    int half = (int)ceilf(radius * 0.78f) + 6;
+    em->size = half * 2;
+    em->rgba = (uint8_t *)calloc((size_t)em->size * (size_t)em->size * 4u, 1);
+    if (!em->rgba) return;
+
+    float S = radius * 0.68f;        /* half-width of rounded emerald square */
+    float cr = S * 0.34f;            /* corner radius matching Colchix icon */
+    float arm = S * 0.44f;           /* X arm reach */
+    float bar = S * 0.36f;           /* center horizontal hairline reach */
+    float x_r = S * 0.072f;          /* bold white X half-stroke */
+    float b_r = S * 0.032f;          /* subtle mint center bar half-stroke */
+
+    for (int y = 0; y < em->size; y++) {
+        float py = (float)(y - half) + 0.5f;
+        for (int x = 0; x < em->size; x++) {
+            float px = (float)(x - half) + 0.5f;
+            float d_box = sd_rounded_box(px, py, S, S, cr);
+            float cov_box = smoothstep(1.2f, -1.2f, d_box);
+            if (cov_box <= 0.001f) continue;
+
+            /* Base deep Colchix emerald (#096B4F) + subtle crisp rim (#2EE5A5) */
+            float rim = smoothstep(2.4f, 0.0f, fabsf(d_box + 0.6f)) * 0.42f;
+            float r = 9.0f + 37.0f * rim;
+            float g = 107.0f + 122.0f * rim;
+            float b = 79.0f + 86.0f * rim;
+
+            /* Subtle sage-mint horizontal center bar */
+            float d_bar = sd_segment(px, py, -bar, 0.0f, bar, 0.0f) - b_r;
+            float cov_bar = smoothstep(1.1f, -1.1f, d_bar);
+            if (cov_bar > 0.0f) {
+                r = r * (1.0f - cov_bar) + 128.0f * cov_bar;
+                g = g * (1.0f - cov_bar) + 198.0f * cov_bar;
+                b = b * (1.0f - cov_bar) + 178.0f * cov_bar;
+            }
+
+            /* Bold crisp pure white X with rounded caps */
+            float d1 = sd_segment(px, py, -arm, -arm, arm, arm);
+            float d2 = sd_segment(px, py,  arm, -arm, -arm, arm);
+            float d_x = (d1 < d2 ? d1 : d2) - x_r;
+            float cov_x = smoothstep(1.1f, -1.1f, d_x);
+            if (cov_x > 0.0f) {
+                r = r * (1.0f - cov_x) + 252.0f * cov_x;
+                g = g * (1.0f - cov_x) + 255.0f * cov_x;
+                b = b * (1.0f - cov_x) + 254.0f * cov_x;
+            }
+
+            size_t idx = ((size_t)y * (size_t)em->size + (size_t)x) * 4u;
+            em->rgba[idx + 0] = (uint8_t)clampf(r + 0.5f, 0.0f, 255.0f);
+            em->rgba[idx + 1] = (uint8_t)clampf(g + 0.5f, 0.0f, 255.0f);
+            em->rgba[idx + 2] = (uint8_t)clampf(b + 0.5f, 0.0f, 255.0f);
+            em->rgba[idx + 3] = (uint8_t)clampf(cov_box * 255.0f + 0.5f, 0.0f, 255.0f);
+        }
+    }
+}
+
+static void blit_emblem_alpha(fb_ctx_t *fb, const emblem_t *em, int cx, int cy, float alpha) {
+    if (!em->rgba || alpha <= 0.002f) return;
+    int ox = cx - em->size / 2;
+    int oy = cy - em->size / 2;
+    for (int y = 0; y < em->size; y++) {
+        int dy = oy + y;
+        if ((unsigned)dy >= (unsigned)fb->h) continue;
+        const uint8_t *row = em->rgba + (size_t)y * (size_t)em->size * 4u;
+        for (int x = 0; x < em->size; x++) {
+            uint8_t a8 = row[x * 4 + 3];
+            if (!a8) continue;
+            int dx = ox + x;
+            if ((unsigned)dx >= (unsigned)fb->w) continue;
+            float a = ((float)a8 / 255.0f) * alpha;
+            float sr = (float)row[x * 4 + 0];
+            float sg = (float)row[x * 4 + 1];
+            float sb = (float)row[x * 4 + 2];
+            uint8_t *p = fb->buf + (size_t)dy * (size_t)fb->stride + (size_t)dx * (size_t)fb->bytes_pp;
+            if (fb->fast_bgra32) {
+                p[0] = (uint8_t)((float)p[0] * (1.0f - a) + sb * a + 0.5f);
+                p[1] = (uint8_t)((float)p[1] * (1.0f - a) + sg * a + 0.5f);
+                p[2] = (uint8_t)((float)p[2] * (1.0f - a) + sr * a + 0.5f);
+                p[3] = 0xFF;
+            } else {
+                blend_pixel_add(fb, dx, dy, sr * a, sg * a, sb * a);
+            }
+        }
+    }
+}
+
 /* Signed distance to circular arc centered at (cx,cy), radius rad, excluding gap around angle 0 (+/- half_gap_rad) */
 static inline float sd_arc_c(float px, float py, float cx, float cy, float rad, float cos_gap, float sin_gap) {
     float x = px - cx;
@@ -467,11 +569,11 @@ static void blit_wordmark(fb_ctx_t *fb, const wordmark_t *wm, int ox, int oy, fl
             if ((unsigned)dx >= (unsigned)fb->w) continue;
             float a = ((float)a8 / 255.0f) * alpha;
             if (crow[x]) {
-                /* Ice-cyan accent for "AI" */
-                blend_pixel_add(fb, dx, dy, 56.0f * a, 232.0f * a, 255.0f * a);
+                /* Colchix bright emerald accent for "AI" */
+                blend_pixel_add(fb, dx, dy, 46.0f * a, 229.0f * a, 165.0f * a);
             } else {
                 /* Crisp pure white for "COLCHIX" */
-                blend_pixel_add(fb, dx, dy, 242.0f * a, 250.0f * a, 255.0f * a);
+                blend_pixel_add(fb, dx, dy, 245.0f * a, 255.0f * a, 250.0f * a);
             }
         }
     }
@@ -729,6 +831,8 @@ int main(int argc, char **argv) {
     float word_h = clampf(min_dim * 0.052f, 24.0f, 84.0f);
     wordmark_t wm;
     build_wordmark(&wm, "COLCHIX AI", word_h);
+    emblem_t em;
+    build_colchix_emblem(&em, R);
 
     int sub_scale = (min_dim >= 1300.0f) ? 3 : ((min_dim >= 900.0f) ? 2 : 1);
     int word_y = (int)(cy + R * 1.42f);
@@ -770,10 +874,10 @@ int main(int argc, char **argv) {
             cur_y[i] = cy + lx * sin_r + ly * cos_r;
         }
 
-        /* Precision geometric guide rings fade in as constellation locks */
-        float ring_a = smoothstep(0.35f, 0.85f, t) * 0.24f * master;
-        draw_ring(&fb, cx, cy, R, 1.1f, 56.0f, 232.0f, 255.0f, ring_a);
-        draw_ring(&fb, cx, cy, R * 0.52f, 0.9f, 26.0f, 107.0f, 255.0f, ring_a * 0.85f);
+        /* Precision geometric guide rings fade in as constellation locks (Colchix emerald) */
+        float ring_a = smoothstep(0.35f, 0.85f, t) * 0.26f * master;
+        draw_ring(&fb, cx, cy, R, 1.1f, 46.0f, 229.0f, 165.0f, ring_a);
+        draw_ring(&fb, cx, cy, R * 0.52f, 0.9f, 9.0f, 135.0f, 98.0f, ring_a * 0.85f);
 
         /* Neural synapse edges (inner ring, outer ring, inner<->outer, center<->inner) */
         float link_a = smoothstep(0.22f, 0.78f, t) * master;
@@ -784,26 +888,26 @@ int main(int argc, char **argv) {
                 int b_idx = 1 + ((i + 1) % INNER_NODES);
                 /* Center to inner */
                 draw_line_aa(&fb, cur_x[0], cur_y[0], cur_x[a_idx], cur_y[a_idx],
-                             56.0f, 210.0f, 255.0f, link_a * 0.36f * pulse_boost);
+                             46.0f, 229.0f, 165.0f, link_a * 0.36f * pulse_boost);
                 /* Inner ring polygon */
                 draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[b_idx], cur_y[b_idx],
-                             40.0f, 160.0f, 255.0f, link_a * 0.28f * pulse_boost);
+                             16.0f, 170.0f, 125.0f, link_a * 0.28f * pulse_boost);
                 /* Inner to two nearest outer nodes */
                 int o1 = 1 + INNER_NODES + (i * 2);
                 int o2 = 1 + INNER_NODES + ((i * 2 + 1) % OUTER_NODES);
                 int o0 = 1 + INNER_NODES + ((i * 2 + OUTER_NODES - 1) % OUTER_NODES);
                 draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o1], cur_y[o1],
-                             56.0f, 232.0f, 255.0f, link_a * 0.30f * pulse_boost);
+                             46.0f, 229.0f, 165.0f, link_a * 0.30f * pulse_boost);
                 draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o2], cur_y[o2],
-                             26.0f, 120.0f, 255.0f, link_a * 0.20f * pulse_boost);
+                             12.0f, 145.0f, 105.0f, link_a * 0.20f * pulse_boost);
                 draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[o0], cur_y[o0],
-                             26.0f, 120.0f, 255.0f, link_a * 0.20f * pulse_boost);
+                             12.0f, 145.0f, 105.0f, link_a * 0.20f * pulse_boost);
             }
             for (int i = 0; i < OUTER_NODES; i++) {
                 int a_idx = 1 + INNER_NODES + i;
                 int b_idx = 1 + INNER_NODES + ((i + 1) % OUTER_NODES);
                 draw_line_aa(&fb, cur_x[a_idx], cur_y[a_idx], cur_x[b_idx], cur_y[b_idx],
-                             30.0f, 140.0f, 235.0f, link_a * 0.18f);
+                             18.0f, 165.0f, 120.0f, link_a * 0.20f);
             }
         }
 
@@ -813,13 +917,13 @@ int main(int argc, char **argv) {
             float pr = ease_out_cubic(pu) * R * 2.35f;
             float pa = (1.0f - pu) * (1.0f - pu) * 0.85f * master;
             draw_ring(&fb, cx, cy, pr, clampf(R * 0.032f, 2.0f, 6.0f),
-                      56.0f, 232.0f, 255.0f, pa);
+                      46.0f, 229.0f, 165.0f, pa);
             if (pu > 0.10f) {
                 float pu2 = (pu - 0.10f) / 0.90f;
                 float pr2 = ease_out_cubic(pu2) * R * 1.85f;
                 float pa2 = (1.0f - pu2) * (1.0f - pu2) * 0.40f * master;
                 draw_ring(&fb, cx, cy, pr2, clampf(R * 0.018f, 1.2f, 3.5f),
-                          200.0f, 245.0f, 255.0f, pa2);
+                          200.0f, 255.0f, 235.0f, pa2);
             }
         }
 
@@ -831,17 +935,22 @@ int main(int argc, char **argv) {
             float halo_r = (nodes[i].ring == 1 ? 11.0f : 7.5f) * node_scale;
             float inten = master * shimmer * (nodes[i].ring == 1 ? 0.95f : 0.78f);
             draw_glow_node(&fb, cur_x[i], cur_y[i], core_r, halo_r,
-                           240.0f, 252.0f, 255.0f,
-                           45.0f, 215.0f, 255.0f, inten);
+                           242.0f, 255.0f, 248.0f,
+                           36.0f, 215.0f, 155.0f, inten);
         }
 
-        /* Central nucleus bloom (peaks right as inference pulse fires) */
+        /* Central nucleus bloom + crisp Colchix emerald badge reveal */
         float nuc_a = smoothstep(0.18f, 0.72f, t) * master;
         float nuc_flash = 1.0f + 0.9f * expf(-powf((t - 0.74f) / 0.15f, 2.0f));
         draw_glow_node(&fb, cur_x[0], cur_y[0],
-                       4.6f * node_scale, 28.0f * node_scale * (0.85f + 0.25f * nuc_flash),
+                       4.6f * node_scale, 30.0f * node_scale * (0.85f + 0.25f * nuc_flash),
                        255.0f, 255.0f, 255.0f,
-                       56.0f, 232.0f, 255.0f, clampf(nuc_a * nuc_flash, 0.0f, 1.2f));
+                       46.0f, 229.0f, 165.0f, clampf(nuc_a * nuc_flash, 0.0f, 1.2f));
+
+        float em_a = smoothstep(0.62f, 0.96f, t) * master;
+        if (em_a > 0.002f) {
+            blit_emblem_alpha(&fb, &em, (int)cx, (int)cy, em_a);
+        }
 
         /* Phase 3: Crisp "COLCHIX AI" vector wordmark + hardware telemetry bar */
         float text_u = smoothstep(0.74f, 1.16f, t);
@@ -853,12 +962,12 @@ int main(int argc, char **argv) {
 
             float div_u = smoothstep(0.84f, 1.22f, t);
             draw_divider(&fb, (int)cx, div_y, (int)((float)div_hw * ease_out_cubic(div_u)),
-                         56.0f, 220.0f, 255.0f, div_u * 0.55f * master);
+                         46.0f, 229.0f, 165.0f, div_u * 0.55f * master);
 
             float sub_u = smoothstep(0.90f, 1.28f, t);
             draw_telemetry(&fb, "COLCHIX_OS  .  THEMIS  .  AVX2 16G  .  LOCAL-FIRST",
                            (int)cx, sub_y, sub_scale,
-                           118.0f, 152.0f, 180.0f, sub_u * master);
+                           132.0f, 178.0f, 160.0f, sub_u * master);
         }
 
         /* Present off-screen back-buffer via pwrite() + FBIOPAN_DISPLAY (triggers i915drmfb FBC flush) */
@@ -896,6 +1005,7 @@ int main(int argc, char **argv) {
 
     free(wm.alpha);
     free(wm.accent);
+    free(em.rgba);
     cleanup_all();
     return 0;
 }
