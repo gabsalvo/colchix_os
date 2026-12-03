@@ -47,13 +47,42 @@ static uint8_t *g_fb_mem = NULL;
 static size_t g_fb_map_len = 0;
 static uint8_t *g_backbuf = NULL;
 static size_t g_frame_bytes = 0;
+static struct fb_var_screeninfo g_vinfo;
+static int g_vinfo_valid = 0;
+
+/* Present g_backbuf to /dev/fb0 using pwrite() + FBIOPAN_DISPLAY so Linux 6.12
+ * i915drmfb (__FB_DEFAULT_DEFERRED_OPS_RDWR -> drm_fb_helper_damage_range)
+ * invalidates Intel FBC and flushes the frontbuffer cleanly every frame. */
+static void present_frame(void) {
+    if (g_fb_fd < 0 || !g_backbuf || g_frame_bytes == 0) return;
+
+    size_t off = 0;
+    int pwrite_ok = 1;
+    while (off < g_frame_bytes) {
+        ssize_t n = pwrite(g_fb_fd, g_backbuf + off, g_frame_bytes - off, (off_t)off);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            pwrite_ok = 0;
+            break;
+        }
+        off += (size_t)n;
+    }
+
+    if (!pwrite_ok && g_fb_mem && g_fb_mem != MAP_FAILED) {
+        memcpy(g_fb_mem, g_backbuf, g_frame_bytes);
+    }
+
+    if (g_vinfo_valid) {
+        (void)ioctl(g_fb_fd, FBIOPAN_DISPLAY, &g_vinfo);
+    }
+}
 
 static void cleanup_all(void) {
-    if (g_fb_mem && g_fb_mem != MAP_FAILED && g_frame_bytes > 0) {
+    if (g_fb_fd >= 0 && g_frame_bytes > 0) {
         if (g_backbuf) {
             memset(g_backbuf, 0, g_frame_bytes);
-            memcpy(g_fb_mem, g_backbuf, g_frame_bytes);
-        } else {
+            present_frame();
+        } else if (g_fb_mem && g_fb_mem != MAP_FAILED) {
             memset(g_fb_mem, 0, g_frame_bytes);
         }
     }
@@ -137,10 +166,12 @@ static inline void blend_pixel_add(fb_ctx_t *fb, int x, int y, float r, float g,
         int nb = p[0] + bi; p[0] = nb > 255 ? 255 : (uint8_t)nb;
         int ng = p[1] + gi; p[1] = ng > 255 ? 255 : (uint8_t)ng;
         int nr = p[2] + ri; p[2] = nr > 255 ? 255 : (uint8_t)nr;
+        p[3] = 0xFF;
     } else if (fb->fast_rgba32) {
         int nr = p[0] + ri; p[0] = nr > 255 ? 255 : (uint8_t)nr;
         int ng = p[1] + gi; p[1] = ng > 255 ? 255 : (uint8_t)ng;
         int nb = p[2] + bi; p[2] = nb > 255 ? 255 : (uint8_t)nb;
+        p[3] = 0xFF;
     } else if (fb->bytes_pp == 4) {
         uint32_t cur;
         memcpy(&cur, p, 4);
@@ -631,6 +662,8 @@ int main(int argc, char **argv) {
         ioctl(g_fb_fd, FBIOGET_FSCREENINFO, &finfo) < 0) {
         return 0;
     }
+    g_vinfo = vinfo;
+    g_vinfo_valid = 1;
 
     if (vinfo.xres < 320 || vinfo.yres < 200 || vinfo.bits_per_pixel < 16) {
         return 0;
@@ -655,10 +688,10 @@ int main(int argc, char **argv) {
     g_frame_bytes = (size_t)fb.stride * (size_t)fb.h;
     g_fb_map_len = finfo.smem_len > g_frame_bytes ? (size_t)finfo.smem_len : g_frame_bytes;
 
+    /* Optional mmap fallback if pwrite is unavailable on a non-DRM fbdev driver */
     g_fb_mem = (uint8_t *)mmap(NULL, g_fb_map_len, PROT_READ | PROT_WRITE, MAP_SHARED, g_fb_fd, 0);
     if (g_fb_mem == MAP_FAILED) {
         g_fb_mem = NULL;
-        return 0;
     }
 
     g_backbuf = (uint8_t *)calloc(1, g_frame_bytes);
@@ -676,6 +709,7 @@ int main(int argc, char **argv) {
                 struct termios raw = g_orig_termios;
                 raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
                 tcsetattr(g_tty_fd, TCSANOW, &raw);
+                tcflush(g_tty_fd, TCIFLUSH);
             }
             if (ioctl(g_tty_fd, KDSETMODE, KD_GRAPHICS) == 0) {
                 g_tty_in_graphics = 1;
@@ -827,14 +861,14 @@ int main(int argc, char **argv) {
                            118.0f, 152.0f, 180.0f, sub_u * master);
         }
 
-        /* Optional best-effort vsync before single atomic back-buffer blit */
+        /* Present off-screen back-buffer via pwrite() + FBIOPAN_DISPLAY (triggers i915drmfb FBC flush) */
 #ifdef FBIO_WAITFORVSYNC
         {
             int zero = 0;
             (void)ioctl(g_fb_fd, FBIO_WAITFORVSYNC, &zero);
         }
 #endif
-        memcpy(g_fb_mem, g_backbuf, g_frame_bytes);
+        present_frame();
 
         /* Check for any keypress on tty1 to skip immediately */
         if (g_tty_fd >= 0) {

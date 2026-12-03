@@ -42,8 +42,18 @@ cp /ram/etc/machine-id /ram/var/lib/dbus/machine-id
 
 # 2b. Launch Colchix AI 60 FPS /dev/fb0 boot splash in parallel with remaining boot work (zero wasted boot time)
 SPLASH_PID=""
-if [ -x /usr/local/bin/colchix-splash ] && [ -c /dev/fb0 ] && [ -c /dev/tty1 ]; then
-    /usr/local/bin/colchix-splash >/dev/null 2>&1 &
+if [ -x /usr/local/bin/colchix-splash ] && [ -c /dev/tty1 ]; then
+    (
+        # On fast internal SSDs, i915drmfb may finish registering a moment after /sbin/init starts.
+        # Only wait briefly if Intel i915 PCI device is present (0 ms wait on headless QEMU).
+        if [ ! -c /dev/fb0 ] && grep -qi '0x8086' /sys/bus/pci/devices/0000:00:02.0/vendor 2>/dev/null; then
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                [ -c /dev/fb0 ] && break
+                sleep 0.1
+            done
+        fi
+        [ -c /dev/fb0 ] && exec /usr/local/bin/colchix-splash >/dev/null 2>&1
+    ) &
     SPLASH_PID="$!"
 fi
 
