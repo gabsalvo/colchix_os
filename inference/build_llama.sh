@@ -47,13 +47,13 @@ docker run --rm \
             git
 
         mkdir -p /tmp/build
-        SKYLAKE_FLAGS="-O3 -march=skylake -mtune=skylake -mavx2 -mfma -mf16c -mno-avx512f -flto -fno-finite-math-only"
+        SKYLAKE_FLAGS="-O3 -march=skylake -mtune=skylake -mavx2 -mfma -mf16c -mno-avx512f -flto=auto -fno-finite-math-only -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0"
 
         cmake -S /src -B /tmp/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS="$SKYLAKE_FLAGS" \
             -DCMAKE_CXX_FLAGS="$SKYLAKE_FLAGS" \
-            -DCMAKE_EXE_LINKER_FLAGS="-flto" \
+            -DCMAKE_EXE_LINKER_FLAGS="-flto=auto" \
             -DCMAKE_AR=/usr/bin/gcc-ar \
             -DCMAKE_RANLIB=/usr/bin/gcc-ranlib \
             -DBUILD_SHARED_LIBS=OFF \

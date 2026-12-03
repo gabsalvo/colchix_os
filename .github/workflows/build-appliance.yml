@@ -102,15 +102,17 @@ jobs:
           echo "Resolved LLAMA_SHA=$LLAMA_SHA ($LLAMA_SHORT)"
           echo "Resolved ALPINE_VERSION=$ALPINE_VERSION"
 
-      - name: Cache Linux 6.12 LTS source tarball
-        uses: actions/cache@v6
+      - name: Restore Linux 6.12 LTS source tarball cache
+        id: cache-linux-src
+        uses: actions/cache/restore@v6
         with:
           path: cache/sources
           key: linux-src-${{ steps.versions.outputs.kernel_version }}
 
-      - name: Cache compiled Skylake monolithic kernel
+      - name: Restore compiled Skylake monolithic kernel cache
+        id: cache-kernel
         if: ${{ inputs.force_kernel_rebuild != true }}
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/kernel
           key: kernel-skylake-${{ steps.versions.outputs.kernel_version }}-${{ hashFiles('kernel/build_kernel.sh') }}
@@ -123,9 +125,24 @@ jobs:
           bash kernel/build_kernel.sh
           df -h
 
-      - name: Cache compiled Skylake llama.cpp binaries
+      - name: Save Linux 6.12 LTS source tarball cache
+        if: ${{ steps.cache-linux-src.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: cache/sources
+          key: linux-src-${{ steps.versions.outputs.kernel_version }}
+
+      - name: Save compiled Skylake monolithic kernel cache
+        if: ${{ steps.cache-kernel.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: build/kernel
+          key: kernel-skylake-${{ steps.versions.outputs.kernel_version }}-${{ hashFiles('kernel/build_kernel.sh') }}
+
+      - name: Restore compiled Skylake llama.cpp binaries cache
+        id: cache-llama
         if: ${{ inputs.force_llama_rebuild != true }}
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: build/inference
           key: llama-skylake-${{ steps.versions.outputs.llama_short }}-alpine-${{ steps.versions.outputs.alpine_version }}-${{ hashFiles('inference/build_llama.sh') }}
@@ -138,6 +155,13 @@ jobs:
         run: |
           bash inference/build_llama.sh
           df -h
+
+      - name: Save compiled Skylake llama.cpp binaries cache
+        if: ${{ steps.cache-llama.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: build/inference
+          key: llama-skylake-${{ steps.versions.outputs.llama_short }}-alpine-${{ steps.versions.outputs.alpine_version }}-${{ hashFiles('inference/build_llama.sh') }}
 
       - name: Build ultra-lean Alpine/musl rootfs
         env:

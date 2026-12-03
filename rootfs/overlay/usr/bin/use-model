@@ -1,0 +1,47 @@
+#!/bin/sh
+# Switch /data/models/active.gguf to any installed GGUF model and keep /data read-only.
+set -eu
+
+MODELS_DIR="/data/models"
+
+usage() {
+    cat <<'EOF'
+Usage:
+  use-model                  List installed GGUF models and active selection
+  use-model <filename.gguf>  Point /data/models/active.gguf to <filename.gguf>
+  use-model --help           Show this help message
+EOF
+}
+
+case "${1:-}" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    "")
+        echo "Installed GGUF models in $MODELS_DIR:"
+        ls -lh "$MODELS_DIR"/*.gguf 2>/dev/null || echo "  (none installed yet — run: fetch-model --list-presets)"
+        if [ -L "$MODELS_DIR/active.gguf" ]; then
+            echo "Active: $(readlink "$MODELS_DIR/active.gguf")"
+        fi
+        exit 0
+        ;;
+esac
+
+TARGET="$(basename "$1")"
+if [ ! -f "$MODELS_DIR/$TARGET" ]; then
+    echo "[use-model] ERROR: Model not found: $MODELS_DIR/$TARGET" >&2
+    ls -lh "$MODELS_DIR"/*.gguf 2>/dev/null || true
+    exit 1
+fi
+
+cleanup() {
+    sync || true
+    mount -o remount,ro,noatime /data 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+mount -o remount,rw,noatime /data
+ln -snf "$TARGET" "$MODELS_DIR/active.gguf"
+sync
+echo "[use-model] Active model switched to: $TARGET (run 'start-llm' to launch)"

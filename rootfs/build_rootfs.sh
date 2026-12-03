@@ -78,6 +78,7 @@ docker run --rm \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \
             /rootfs/usr/bin/fetch-model \
+            /rootfs/usr/bin/use-model \
             /rootfs/usr/bin/start-llm \
             /rootfs/usr/bin/export-ram \
             /rootfs/usr/bin/flash-to-ssd \
@@ -91,6 +92,7 @@ docker run --rm \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \
             /rootfs/usr/bin/fetch-model \
+            /rootfs/usr/bin/use-model \
             /rootfs/usr/bin/start-llm \
             /rootfs/usr/bin/export-ram \
             /rootfs/usr/bin/flash-to-ssd \

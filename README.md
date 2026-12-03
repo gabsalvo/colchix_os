@@ -79,18 +79,38 @@ Once booted from USB on your HP EliteBook 840 G3:
   wifi-connect --status
   ```
 
-### Download a GGUF Model (`fetch-model`)
-`fetch-model` temporarily remounts `/data` read-write, downloads resumably (`curl -C -`), verifies the 4-byte `GGUF` magic header (`47 47 55 46`), updates `/data/models/active.gguf`, and remounts `/data` read-only:
+### Download GGUF Models (`fetch-model` & `use-model`)
+`fetch-model` temporarily remounts `/data` read-write, downloads resumably (`curl -C -`), verifies the 4-byte `GGUF` magic header (`47 47 55 46`), updates `/data/models/active.gguf`, and remounts `/data` read-only.
+
+Built-in presets curated for **16 GB DDR4 on the i5-6200U** (install after `flash-to-ssd` expands `/data` to ~248 GB):
+
+| Preset | Model & Repo | Params (Active) | Size | Notes |
+| --- | --- | --- | --- | --- |
+| `flint40b` | `orcarouter/Flint-abliterated-GGUF` (`Flint-abliterated-Mix-12G.gguf`) | 40B (2.5B active MoE) | 11.2 GiB | Best overall on i5-6200U; coding & security-research base, 262K ctx |
+| `qwen36-35b` | `HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive` (`...-IQ2_M.gguf`) | 35B (3B active MoE) | 10.9 GiB | Zero-refusal + huge context inside 16 GB *(note: `karmx/...Mixed-128K-GGUF` returns 401 on HF unless you have access + `HF_TOKEN`)* |
+| `qwen38-27b` | `orcarouter/Qwen3.8-27B-Uncensored-GGUF` (`...-Q3_K_M.gguf`) | 27B (dense) | 12.6 GiB | Frontier reasoning/coding under 30B (~1.5–2 tok/s on DDR4) |
+| `qwen38-27b-heretic` | `0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF` (`RVN-Q3_K_M.gguf`) | 27B (dense) | 12.4 GiB | Double-refined Heretic/RVN abliterated variant |
+| `gemma4-12b` | `HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced` (`...-Q4_K_M.gguf`) | 12B (dense QAT) | 6.9 GiB | Cleanest full-precision Q4 fallback with ~9 GB free for large logs |
 
 ```sh
-# Recommended fast 3B/4B or balanced 7B/8B Q4_K_M models for 16 GB Skylake:
-fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf
-fetch-model Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf
+# List built-in presets
+fetch-model --list-presets
 
-# Or from any direct URL (with optional custom output name):
-fetch-model https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf qwen3b.gguf
+# Install a single preset (automatically becomes active.gguf)
+fetch-model --preset flint40b
+fetch-model --preset gemma4-12b
+
+# Or install all 4 core presets sequentially onto the expanded 250 GB SSD (~42 GiB total)
+fetch-model --preset all
+
+# Switch active model anytime
+use-model
+use-model gemma4-12b-qat-uncensored-q4_k_m.gguf
+
+# Or fetch any custom Hugging Face repo/file or direct URL
+fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf
 ```
-For gated Hugging Face repositories, export `HF_TOKEN=hf_...` before calling `fetch-model`.
+For gated/private Hugging Face repositories, export `HF_TOKEN=hf_...` before calling `fetch-model`.
 
 ### Launch Skylake-Tuned Inference (`start-llm`)
 ```sh

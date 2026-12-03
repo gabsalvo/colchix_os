@@ -1,22 +1,48 @@
 #!/bin/sh
-# Resumable Hugging Face / HTTP GGUF downloader with magic-byte validation
+# Resumable Hugging Face / HTTP GGUF downloader with Skylake 16GB model presets & magic-byte validation.
 # Automatically toggles /data read-write -> downloads -> validates GGUF -> updates active.gguf -> remounts read-only.
 set -eu
 
 usage() {
     cat <<'EOF'
 Usage:
+  fetch-model --list-presets
+  fetch-model --preset <name|all>
   fetch-model <hf_repo> <filename> [output_name]
   fetch-model <direct_url> [output_name]
   fetch-model --help
 
+Built-in 16 GB Skylake Model Presets:
+  flint40b            Flint 40B-A2.5B Abliterated (orcarouter/Flint-abliterated-GGUF, 11.2 GiB, 262K ctx)
+  qwen36-35b          Qwen3.6-35B-A3B Uncensored Aggressive IQ2_M (HauhauCS, 10.9 GiB, 3B active MoE)
+  qwen38-27b          Qwen3.8-27B Uncensored Q3_K_M (orcarouter/Qwen3.8-27B-Uncensored-GGUF, 12.6 GiB)
+  qwen38-27b-heretic  Qwen3.8-27B Heretic RVN Q3_K_M (0bserverx/Qwen3.8-27B-Heretic-..., 12.4 GiB)
+  gemma4-12b          Gemma 4 12B QAT Uncensored Balanced Q4_K_M (HauhauCS, 6.9 GiB)
+  all                 Download gemma4-12b, qwen36-35b, qwen38-27b, and flint40b (sets flint40b active)
+
 Examples:
-  fetch-model Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf
-  fetch-model Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf qwen7b.gguf
-  fetch-model https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+  fetch-model --preset flint40b
+  fetch-model --preset all
+  fetch-model orcarouter/Flint-abliterated-GGUF Flint-abliterated-Mix-12G.gguf
 
 Environment:
-  HF_TOKEN   Optional Hugging Face access token for gated repositories.
+  HF_TOKEN   Optional Hugging Face access token for gated/private repositories.
+EOF
+}
+
+list_presets() {
+    cat <<'EOF'
+Preset              Size      Active/Total     Repository & File
+------------------  --------  ---------------  ------------------------------------------------------------------
+flint40b            11.2 GiB  2.5B / 40B MoE   orcarouter/Flint-abliterated-GGUF :: Flint-abliterated-Mix-12G.gguf
+qwen36-35b          10.9 GiB  3B / 35B MoE     HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive :: Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf
+qwen38-27b          12.6 GiB  27B Dense        orcarouter/Qwen3.8-27B-Uncensored-GGUF :: Qwen3.8-27B-Uncensored-Q3_K_M.gguf
+qwen38-27b-heretic  12.4 GiB  27B Dense        0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF :: RVN-Q3_K_M.gguf
+gemma4-12b           6.9 GiB  12B Dense QAT    HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced :: Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf
+all                 ~42 GiB   4 Core Models    Downloads gemma4-12b, qwen36-35b, qwen38-27b, flint40b (active: flint40b)
+
+Run: fetch-model --preset <name>
+Switch active model later: use-model <filename.gguf>
 EOF
 }
 
@@ -24,6 +50,68 @@ case "${1:-}" in
     ""|-h|--help)
         usage
         exit 0
+        ;;
+    --list-presets)
+        list_presets
+        exit 0
+        ;;
+    --preset)
+        PRESET="${2:-}"
+        if [ -z "$PRESET" ]; then
+            echo "[fetch-model] ERROR: --preset requires a preset name (see --list-presets)." >&2
+            exit 1
+        fi
+        case "$PRESET" in
+            flint40b)
+                exec "$0" \
+                    "orcarouter/Flint-abliterated-GGUF" \
+                    "Flint-abliterated-Mix-12G.gguf" \
+                    "flint-40b-a2.5b-abliterated-12g.gguf"
+                ;;
+            qwen36-35b)
+                exec "$0" \
+                    "HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive" \
+                    "Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf" \
+                    "qwen3.6-35b-a3b-uncensored-iq2_m.gguf"
+                ;;
+            qwen38-27b)
+                exec "$0" \
+                    "orcarouter/Qwen3.8-27B-Uncensored-GGUF" \
+                    "Qwen3.8-27B-Uncensored-Q3_K_M.gguf" \
+                    "qwen3.8-27b-uncensored-q3_k_m.gguf"
+                ;;
+            qwen38-27b-heretic)
+                exec "$0" \
+                    "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF" \
+                    "RVN-Q3_K_M.gguf" \
+                    "qwen3.8-27b-heretic-rvn-q3_k_m.gguf"
+                ;;
+            gemma4-12b)
+                exec "$0" \
+                    "HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced" \
+                    "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf" \
+                    "gemma4-12b-qat-uncensored-q4_k_m.gguf"
+                ;;
+            all)
+                AVAIL_GB="$(df -m /data 2>/dev/null | awk 'NR==2 {print int($4 / 1024)}' || echo 0)"
+                if [ "${AVAIL_GB:-0}" -lt 45 ]; then
+                    echo "[fetch-model] WARNING: /data reports only ~${AVAIL_GB} GiB free (~42 GiB needed for all 4 models)." >&2
+                    echo "[fetch-model] If booted from the 128 MB USB stub, install to your internal SSD first: flash-to-ssd /dev/sda" >&2
+                    exit 1
+                fi
+                "$0" --preset gemma4-12b
+                "$0" --preset qwen36-35b
+                "$0" --preset qwen38-27b
+                "$0" --preset flint40b
+                echo "[fetch-model] All 4 core Skylake models installed in /data/models/ (active: flint-40b-a2.5b-abliterated-12g.gguf)."
+                exit 0
+                ;;
+            *)
+                echo "[fetch-model] ERROR: Unknown preset '$PRESET'." >&2
+                list_presets >&2
+                exit 1
+                ;;
+        esac
         ;;
 esac
 
@@ -60,6 +148,13 @@ OUT_NAME="$(basename "$OUT_NAME")"
 if [ -z "$OUT_NAME" ] || [ "$OUT_NAME" = "." ] || [ "$OUT_NAME" = ".." ]; then
     echo "[fetch-model] ERROR: Invalid output filename." >&2
     exit 1
+fi
+
+# Warn early if /data is still the tiny 128 MB USB stub
+AVAIL_MB="$(df -m /data 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+if [ "${AVAIL_MB:-0}" -lt 256 ]; then
+    echo "[fetch-model] WARNING: /data currently has only ${AVAIL_MB} MiB free!" >&2
+    echo "[fetch-model] If running from the USB stub, run 'flash-to-ssd <device>' first to expand /data to ~248 GB." >&2
 fi
 
 MODELS_DIR="/data/models"

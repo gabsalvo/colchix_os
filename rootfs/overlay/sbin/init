@@ -83,7 +83,8 @@ BANNER="
 ================================================================
   Commands:
     wifi-connect <SSID> <PASS>              Connect Wi-Fi (iwd + dhcpcd)
-    fetch-model <repo|url> [file] [out]     Download GGUF -> /data/models/
+    fetch-model --preset <name|all>         Download preset GGUF (--list-presets)
+    use-model [file.gguf]                   List or switch active GGUF model
     start-llm [--lan] [--ctx N] [--model P] Start Skylake llama-server
     rw-data / ro-data                       Toggle /data read-write / read-only
     export-ram [usb_part]                   Copy /ram/out/* to USB drive
