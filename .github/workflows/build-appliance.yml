@@ -51,9 +51,18 @@ jobs:
           df -h
 
       - name: Install host build and QEMU/OVMF dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: a
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          if apt-cache show linux-firmware-intel-graphics >/dev/null 2>&1 && apt-cache show linux-firmware-intel-wireless >/dev/null 2>&1; then
+            FW_PKGS="linux-firmware-intel-graphics linux-firmware-intel-wireless"
+          else
+            FW_PKGS="linux-firmware"
+          fi
+          echo "Installing firmware package(s): $FW_PKGS"
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
             build-essential \
             bc \
             bison \
@@ -70,7 +79,7 @@ jobs:
             fdisk \
             qemu-system-x86 \
             ovmf \
-            linux-firmware \
+            $FW_PKGS \
             wireless-regdb \
             jq \
             curl \
