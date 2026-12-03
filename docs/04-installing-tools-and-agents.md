@@ -1,12 +1,46 @@
 # 04 — Adding Custom CLI Tools, Packages, Python & Local Agents
 
-Colchix OS keeps `/` (`ROOT_RO`) permanently read-only and immutable (so `apk` is intentionally omitted from runtime). You have three clean ways to install packages and tools depending on what you need:
+Colchix OS keeps `/` (`ROOT_RO`) permanently read-only and immutable (so `apk` is intentionally omitted from runtime), and ships with a complete native developer toolchain pre-installed:
+
+- **Version control & editors:** `git`, `nano`, `tmux`, `htop`, `less`, `diffutils`, `patch`
+- **C / C++ compiler toolchain:** `gcc`, `g++`, `make`, `binutils`, `musl-dev`, `linux-headers`, `cmake`, `samu` (`samurai`), `pkgconf`, `strace`
+- **Python & native compiler:** `python3`, `pip`, `python3-dev`, `cython` (compiles `.py`/`.pyx` → C → native Skylake binaries)
+- **Archives, sync & data:** `tar`, `gzip`, `xz`, `unzip`, `zip`, `rsync`, `sqlite3`, `curl`, `jq`, `openssl`, `file`
+
+For anything extra beyond the built-in suite, you have three clean ways to add packages and tools:
 
 | What You Need | Best Method | Persists Across Reboots? | Needs OS Rebuild? |
 | --- | --- | --- | --- |
 | **Python libraries & CLI apps** (`requests`, `httpx`, `mcp`, `aider`, etc.) | `pip install` inside `/data/venv` | Yes (`/data`) | No |
-| **Standalone CLI binaries** (Go, Rust, static C, or single Alpine musl tools) | Place in `/data/bin/` (first on `$PATH`) | Yes (`/data`) | No |
-| **System OS packages** (`git`, `tmux`, `htop`, `ripgrep`, `gcompat`, etc.) | Add package name to `rootfs/build_rootfs.sh` & push | Yes (`ROOT_RO`) | Yes (~2.5 min cached CI) |
+| **C/C++/Cython programs & standalone binaries** | Compile right on `themis` or copy into `/data/bin/` (first on `$PATH`) | Yes (`/data`) | No |
+| **Additional Alpine system packages** (`ripgrep`, `gcompat`, `go`, etc.) | Add package name to `rootfs/build_rootfs.sh` & push | Yes (`ROOT_RO`) | Yes (~3 min cached CI) |
+
+---
+
+## 0. Compiling C, C++, and Python Natively on `themis`
+
+Because `/tmp` points to `/ram/tmp` (384 MiB `tmpfs`), `gcc`, `g++`, `cmake`, and `cython` compile directly on `themis` with zero writes to `/`:
+
+### Compile a Skylake-Optimized C/C++ Binary into `/data/bin`
+```sh
+rw-data
+gcc -O3 -march=skylake -mtune=skylake -mno-avx512f mytool.c -o /data/bin/mytool
+ro-data
+mytool
+```
+
+### Compile a Python Script to a Native Skylake Binary (Cython)
+```sh
+rw-data
+cython --embed -3 /data/scripts/app.py -o /tmp/app.c
+gcc -O3 -march=skylake -mtune=skylake -mno-avx512f /tmp/app.c \
+  $(python3-config --includes --ldflags --embed) -o /data/bin/app
+rm -f /tmp/app.c
+ro-data
+app
+```
+
+*(For standard `.pyc` bytecode compilation only, run `python3 -m py_compile app.py`.)*
 
 ---
 
@@ -108,19 +142,18 @@ python3 /data/scripts/my_agent.py
 ### Option A — Bake Alpine Packages Permanently into `ROOT_RO` (Recommended for Multi-Library Tools)
 Because the kernel and `llama.cpp` stay cached in GitHub Actions, adding Alpine 3.23 packages takes only **~2.5 minutes**:
 
-1. Edit [`rootfs/build_rootfs.sh`](../rootfs/build_rootfs.sh) and append any Alpine 3.23 package names to the `apk --root /rootfs --initdb --no-cache add` list (for example `git`, `tmux`, `htop`, `ripgrep`, `gcompat`):
+1. Edit [`rootfs/build_rootfs.sh`](../rootfs/build_rootfs.sh) and append any Alpine 3.23 package names to the `apk --root /rootfs --initdb --no-cache add` list (for example `ripgrep`, `gcompat`, `fd`, `go`):
    ```bash
    apk --root /rootfs --initdb --no-cache add \
        ...
        e2fsprogs-extra \
-       git \
-       tmux \
-       htop
+       ripgrep \
+       gcompat
    ```
 2. Commit and push to `main`:
    ```bash
    git add rootfs/build_rootfs.sh
-   git commit -m "Add git, tmux, htop to Alpine rootfs"
+   git commit -m "Add ripgrep and gcompat to Alpine rootfs"
    git push origin main
    ```
 3. Download the updated `skylake-llm-840g3.img.xz` from the rolling `latest` GitHub Release.

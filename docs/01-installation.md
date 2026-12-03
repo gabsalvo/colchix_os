@@ -10,7 +10,7 @@ OS / Hostname: **Colchix OS (`colchix_os`)** · Host: **`themis`** · Default co
 1. Open the rolling **`latest`** release:  
    https://github.com/gabsalvo/ai_os/releases/tag/latest
 2. Download both assets into the same folder (for example, `Downloads`):
-   - `skylake-llm-840g3.img.xz` (~41 MiB compressed raw GPT image)
+   - `skylake-llm-840g3.img.xz` (~146 MiB compressed raw GPT image including the built-in C/C++/Cython/`git` dev suite)
    - `SHA256SUMS.txt`
 3. Verify the SHA-256 checksum in PowerShell:
 
@@ -55,7 +55,7 @@ Save and exit (`F10` → **Yes**).
 
 1. Insert the flashed USB drive, power on, and tap **`F9`** (*Boot Device Options*).
 2. Select your **UEFI USB** drive.
-3. The **Colchix AI — Neural Convergence** 60 FPS splash plays (~1.85 s, press any key to skip) and drops you into the `themis:/#` console with the **Italian (`it`)** keyboard layout active. *(Run `set-keymap us` if using a US keyboard.)*
+3. The **Colchix Monolith Ignition** 60 FPS splash plays (~3.80 s, press any key to skip) and drops you into the `themis:/#` console with the **Italian (`it`)** keyboard layout active. *(Run `set-keymap us` if using a US keyboard.)*
 4. Identify the internal 250 GB SSD:
 
 ```sh
