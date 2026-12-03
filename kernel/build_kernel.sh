@@ -247,6 +247,14 @@ for opt in \
     DEBUG_INFO_DWARF5 \
     DEBUG_INFO_BTF \
     DEBUG_KERNEL \
+    DEBUG_MISC \
+    DEBUG_VM \
+    DEBUG_MEMORY_INIT \
+    SCHED_DEBUG \
+    DETECT_HUNG_TASK \
+    MAGIC_SYSRQ \
+    KPROBES \
+    PROFILING \
     FTRACE \
     FUNCTION_TRACER \
     TRACING \
@@ -444,9 +452,12 @@ do
     verify_y "$sym"
 done
 
+# Note: CONFIG_EXPERT (required by mm/Kconfig to disable SLUB_DEBUG) selects DEBUG_KERNEL
+# as a Kconfig menu-visibility gate only; assert all actual runtime debug options are off.
 for sym in \
     MODULES CPU_MITIGATIONS SWAP ZSWAP KSM MEMCG CGROUPS SLUB_DEBUG \
-    DEBUG_INFO DEBUG_KERNEL FTRACE AUDIT SECURITY SOUND BLUETOOTH \
+    DEBUG_INFO DEBUG_MISC DEBUG_VM SCHED_DEBUG MAGIC_SYSRQ \
+    FTRACE AUDIT SECURITY SOUND BLUETOOTH \
     DRM_NOUVEAU DRM_AMDGPU MEDIA_SUPPORT VIRTUALIZATION KVM
 do
     verify_n "$sym"
