@@ -288,9 +288,12 @@ try:
     rc, llama_cli_ver = run_cmd("/usr/local/bin/llama-cli --version", timeout=90)
     assert rc == 0, f"llama-cli --version failed (rc={rc}): {llama_cli_ver}"
 
+    rc, splash_ver = run_cmd("/usr/local/bin/colchix-splash --version")
+    assert rc == 0 and "colchix-splash" in splash_ver, f"colchix-splash --version failed (rc={rc}): {splash_ver}"
+
     rc, py_ver = run_cmd("python3 --version")
     assert rc == 0, f"python3 --version failed (rc={rc}): {py_ver}"
-    print("[qemu-verify] PASS [4/5]: llama-server, llama-cli, and python3 executed cleanly with zero SIGILL!", flush=True)
+    print("[qemu-verify] PASS [4/5]: llama-server, llama-cli, colchix-splash, and python3 executed cleanly with zero SIGILL!", flush=True)
 
     # 5. Assert helper CLIs --help exit 0
     print("[qemu-verify] [5/5] Verifying helper CLI --help commands...", flush=True)

@@ -140,6 +140,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 | `rw-data` / `ro-data` | Toggle `/data` between read-write and read-only to add custom models (`/data/models`), musl/static binaries (`/data/bin`, automatically in `$PATH`), or Python/shell scripts (`/data/scripts`) without reflashing. |
 | `export-ram [dev]` | Copy ephemeral outputs from `/ram/out/*` onto an inserted USB flash drive, sync, and unmount cleanly. |
 | `ssh-toggle on\|off\|status` | Start/stop an optional ephemeral OpenSSH server (host key generated in `/ram/etc/ssh`; place your SSH public key in `/data/ssh/authorized_keys`). |
+| `colchix-splash [--duration MS]` | Replay the 60 FPS `/dev/fb0` **Colchix AI — Neural Convergence** boot splash animation anytime (press any key to skip). |
 
 ---
 

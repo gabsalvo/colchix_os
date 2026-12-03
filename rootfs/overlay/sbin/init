@@ -40,6 +40,13 @@ ln -snf /ram/run /ram/var/run
 echo "840g3000000000000000000000000001" > /ram/etc/machine-id
 cp /ram/etc/machine-id /ram/var/lib/dbus/machine-id
 
+# 2b. Launch Colchix AI 60 FPS /dev/fb0 boot splash in parallel with remaining boot work (zero wasted boot time)
+SPLASH_PID=""
+if [ -x /usr/local/bin/colchix-splash ] && [ -c /dev/fb0 ] && [ -c /dev/tty1 ]; then
+    /usr/local/bin/colchix-splash >/dev/null 2>&1 &
+    SPLASH_PID="$!"
+fi
+
 # 3. Mount USER_DATA partition (Part 3) read-only at /data by fixed PARTUUID
 DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
 DATA_DEV=""
@@ -50,10 +57,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 if [ -n "$DATA_DEV" ]; then
-    mount -t ext4 -o ro,noatime "$DATA_DEV" /data 2>/dev/null || \
-        echo "[init] WARNING: Failed to mount $DATA_DEV on /data"
+    mount -t ext4 -o ro,noatime "$DATA_DEV" /data 2>>/ram/var/log/boot.log || \
+        echo "[init] WARNING: Failed to mount $DATA_DEV on /data" >> /ram/var/log/boot.log
 else
-    echo "[init] WARNING: USER_DATA partition (PARTUUID=$DATA_PARTUUID) not found!"
+    echo "[init] WARNING: USER_DATA partition (PARTUUID=$DATA_PARTUUID) not found!" >> /ram/var/log/boot.log
 fi
 
 # 4. Basic system identity & loopback networking
@@ -62,12 +69,18 @@ ip link set lo up 2>/dev/null || true
 
 # 5. Skylake CPU, memory, HWP EPP & Intel RAPL power tuning (non-fatal for QEMU compatibility)
 if [ -x /usr/local/sbin/skylake-tune.sh ]; then
-    /usr/local/sbin/skylake-tune.sh || true
+    /usr/local/sbin/skylake-tune.sh >>/ram/var/log/boot.log 2>&1 || true
 fi
 
 # 6. Auto-start dhcpcd on eth0 in background if wired NIC is present
 if [ -d /sys/class/net/eth0 ]; then
-    dhcpcd -b -q eth0 2>/dev/null || true
+    dhcpcd -b -q eth0 >>/ram/var/log/boot.log 2>&1 || true
+fi
+
+# 6b. Wait for splash to finish cleanly (clears /dev/fb0 & restores KD_TEXT) before handing over tty1
+if [ -n "$SPLASH_PID" ]; then
+    wait "$SPLASH_PID" 2>/dev/null || true
+    [ -w /dev/tty1 ] && printf '\033[2J\033[H' > /dev/tty1 2>/dev/null || true
 fi
 
 # 7. Print concise boot banner to available consoles
@@ -83,7 +96,7 @@ MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
 
 BANNER="
 ================================================================
-  SKYLAKE-LLM-840G3 — Bare-Minimum Skylake Local LLM Appliance
+  COLCHIX AI — Bare-Minimum Skylake Local-First LLM Appliance
   Kernel: $(uname -r) | RAM: ${MEM_USED_MB} MB / ${MEM_TOTAL_MB} MB | / & /data: RO | /ram: 384M tmpfs
 ================================================================
   Commands:

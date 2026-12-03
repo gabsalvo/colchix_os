@@ -6,11 +6,16 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ALPINE_VERSION="${ALPINE_VERSION:-3.23}"
 INFERENCE_DIR="${INFERENCE_DIR:-$REPO_ROOT/build/inference}"
+SPLASH_DIR="${SPLASH_DIR:-$REPO_ROOT/build/splash}"
 ROOTFS_DIR="${ROOTFS_DIR:-$REPO_ROOT/build/rootfs}"
 OVERLAY_DIR="$REPO_ROOT/rootfs/overlay"
 
 if [[ ! -x "$INFERENCE_DIR/llama-server" || ! -x "$INFERENCE_DIR/llama-cli" ]]; then
     echo "[rootfs] ERROR: Compiled llama-server / llama-cli not found in $INFERENCE_DIR!" >&2
+    exit 1
+fi
+if [[ ! -x "$SPLASH_DIR/colchix-splash" ]]; then
+    echo "[rootfs] ERROR: Compiled colchix-splash not found in $SPLASH_DIR!" >&2
     exit 1
 fi
 
@@ -23,6 +28,7 @@ docker run --rm \
     -v "$ROOTFS_DIR:/rootfs" \
     -v "$OVERLAY_DIR:/overlay:ro" \
     -v "$INFERENCE_DIR:/inference:ro" \
+    -v "$SPLASH_DIR:/splash:ro" \
     "alpine:${ALPINE_VERSION}" \
     sh -eu -c '
         mkdir -p /rootfs/etc/apk /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/ram /rootfs/data
@@ -58,10 +64,11 @@ docker run --rm \
         # Generate CA bundle while /tmp still exists inside /rootfs
         chroot /rootfs /usr/sbin/update-ca-certificates 2>/dev/null || true
 
-        # Install Skylake-tuned llama.cpp binaries
+        # Install Skylake-tuned llama.cpp binaries and Colchix AI framebuffer splash
         mkdir -p /rootfs/usr/local/bin /rootfs/usr/local/sbin
         install -m 0755 -o 0 -g 0 /inference/llama-server /rootfs/usr/local/bin/llama-server
         install -m 0755 -o 0 -g 0 /inference/llama-cli /rootfs/usr/local/bin/llama-cli
+        install -m 0755 -o 0 -g 0 /splash/colchix-splash /rootfs/usr/local/bin/colchix-splash
 
         # Copy custom overlay (/sbin/init, skylake-tune.sh, /etc configs, helper CLIs) as root:root
         cp -r /overlay/. /rootfs/
@@ -135,6 +142,7 @@ docker run --rm \
             /bin/busybox \
             /usr/local/bin/llama-server \
             /usr/local/bin/llama-cli \
+            /usr/local/bin/colchix-splash \
             /usr/bin/python3 \
             /usr/bin/curl \
             /usr/bin/jq \

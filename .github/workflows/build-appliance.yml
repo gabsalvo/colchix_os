@@ -172,6 +172,12 @@ jobs:
           path: build/inference
           key: llama-skylake-${{ steps.versions.outputs.llama_short }}-alpine-${{ steps.versions.outputs.alpine_version }}-${{ hashFiles('inference/build_llama.sh') }}
 
+      - name: Build Colchix AI 60 FPS framebuffer boot splash (Alpine/musl)
+        env:
+          ALPINE_VERSION: ${{ steps.versions.outputs.alpine_version }}
+        run: |
+          bash splash/build_splash.sh
+
       - name: Build ultra-lean Alpine/musl rootfs
         env:
           ALPINE_VERSION: ${{ steps.versions.outputs.alpine_version }}
