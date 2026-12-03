@@ -216,6 +216,8 @@ $CFG --set-str CMDLINE "$CMDLINE_STR"
 $CFG --disable CMDLINE_OVERRIDE
 
 # --- Disable CPU Mitigations, Overhead, Debug & Unused Subsystems ---
+# Enable EXPERT so Kconfig permits disabling default-y debug options like SLUB_DEBUG
+$CFG --enable EXPERT
 for opt in \
     CPU_MITIGATIONS \
     SPECULATION_MITIGATIONS \
