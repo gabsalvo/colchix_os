@@ -12,4 +12,9 @@ if [ -n "${new_domain_name_servers:-}" ]; then
             echo "nameserver $ns"
         done
     } > /ram/etc/resolv.conf 2>/dev/null || true
+
+    # One-shot self-healing clock sync ONLY if CMOS battery reset BIOS year (< 2025); exits immediately (0 idle RAM)
+    if [ "$(date +%Y 2>/dev/null || echo 2026)" -lt 2025 ]; then
+        (ntpd -q -p pool.ntp.org >/dev/null 2>&1 || true) &
+    fi
 fi

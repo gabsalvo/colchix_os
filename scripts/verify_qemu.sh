@@ -338,7 +338,7 @@ try:
 
     # 5. Live functional verification of all daemons & helper CLIs (not just --help!)
     print("[qemu-verify] [5/6] Running live functional tests for colchix, D-Bus+iwd, dhcpcd+DNS, sshd+passwd, rw/ro-data, use-model, and set-keymap...", flush=True)
-    for cli in ("colchix", "colchix-info", "fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
+    for cli in ("colchix", "colchix-info", "chat", "fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
         rc, out = run_cmd(f"{cli} --help")
         assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
 

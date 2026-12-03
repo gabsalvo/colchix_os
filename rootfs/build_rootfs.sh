@@ -119,6 +119,7 @@ docker run --rm \
             /rootfs/etc/iwd \
             /rootfs/etc/ssh \
             /rootfs/usr/bin/colchix-info \
+            /rootfs/usr/bin/chat \
             /rootfs/usr/bin/rw-data \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \
@@ -136,6 +137,7 @@ docker run --rm \
             /rootfs/sbin/init \
             /rootfs/usr/local/sbin/skylake-tune.sh \
             /rootfs/usr/bin/colchix-info \
+            /rootfs/usr/bin/chat \
             /rootfs/usr/bin/rw-data \
             /rootfs/usr/bin/ro-data \
             /rootfs/usr/bin/wifi-connect \

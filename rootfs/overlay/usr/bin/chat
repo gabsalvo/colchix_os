@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Colchix OS — Local Terminal Chat CLI ('chat') for Skylake llama-server."""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+try:
+    import readline  # noqa: F401 (enables arrow keys & history in input())
+except ImportError:
+    pass
+
+C_EM = "\033[1;32m"
+C_WHT = "\033[1;37m"
+C_DIM = "\033[0;37m"
+C_RST = "\033[0m"
+
+
+def server_healthy(base_url: str, api_key: str) -> bool:
+    req = urllib.request.Request(f"{base_url}/health")
+    if api_key:
+        req.add_header("Authorization", f"Bearer {api_key}")
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def stream_completion(base_url: str, api_key: str, messages: list, temperature: float) -> str:
+    payload = json.dumps({
+        "model": "local",
+        "messages": messages,
+        "temperature": temperature,
+        "stream": True,
+    }).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    req = urllib.request.Request(f"{base_url}/v1/chat/completions", data=payload, headers=headers)
+    collected = []
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                    delta = chunk["choices"][0].get("delta", {})
+                    piece = delta.get("content") or ""
+                    if piece:
+                        sys.stdout.write(piece)
+                        sys.stdout.flush()
+                        collected.append(piece)
+                except Exception:
+                    continue
+    except KeyboardInterrupt:
+        sys.stdout.write(f"\n{C_DIM}[generation interrupted]{C_RST}")
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+    return "".join(collected)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="chat",
+        description="Interactive or one-shot terminal chat with your local GGUF model on themis.",
+    )
+    parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt (omit for interactive REPL)")
+    parser.add_argument("--host", default="127.0.0.1", help="llama-server host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8080, help="llama-server port (default: 8080)")
+    parser.add_argument("--ctx", type=int, default=16384, help="Context size if auto-starting start-llm (default: 16384)")
+    parser.add_argument("--model", default="/data/models/active.gguf", help="Model path if auto-starting start-llm")
+    parser.add_argument("--system", default="You are a helpful, concise assistant running locally on Colchix OS.", help="Initial system prompt")
+    parser.add_argument("--temp", type=float, default=0.3, help="Sampling temperature (default: 0.3)")
+    parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""), help="Optional Bearer API key")
+    parser.add_argument("--keep-server", action="store_true", help="Keep auto-started llama-server running after exit")
+    args = parser.parse_args()
+
+    base_url = f"http://{args.host}:{args.port}"
+    spawned_proc = None
+
+    try:
+        if not server_healthy(base_url, args.api_key):
+            if args.host not in ("127.0.0.1", "localhost", "0.0.0.0"):
+                print(f"[chat] ERROR: Remote server {base_url} is not reachable.", file=sys.stderr)
+                return 1
+            if not os.path.exists(args.model):
+                print(f"[chat] ERROR: No active model at {args.model}", file=sys.stderr)
+                print("  Download one first:  fetch-model --list-presets && fetch-model --preset flint40b", file=sys.stderr)
+                return 1
+
+            log_path = "/ram/var/log/llama-server.log"
+            os.makedirs("/ram/var/log", exist_ok=True)
+            log_f = open(log_path, "ab")
+            spawned_proc = subprocess.Popen(
+                ["/usr/bin/start-llm", "--port", str(args.port), "--ctx", str(args.ctx), "--model", args.model],
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                preexec_fn=os.setsid,
+            )
+            t0 = time.monotonic()
+            while True:
+                if spawned_proc.poll() is not None:
+                    print(f"\n[chat] ERROR: llama-server exited early (see {log_path}).", file=sys.stderr)
+                    return 1
+                if server_healthy(base_url, args.api_key):
+                    sys.stderr.write(f"\r{C_EM}[chat]{C_RST} Model ready ({time.monotonic() - t0:.1f}s).                    \n")
+                    break
+                sys.stderr.write(f"\r{C_EM}[chat]{C_RST} Loading {os.path.basename(os.path.realpath(args.model))} ({time.monotonic() - t0:.0f}s)...")
+                sys.stderr.flush()
+                time.sleep(0.5)
+
+        messages = [{"role": "system", "content": args.system}] if args.system else []
+
+        # One-shot mode: chat "your question"
+        if args.prompt:
+            messages.append({"role": "user", "content": " ".join(args.prompt)})
+            stream_completion(base_url, args.api_key, messages, args.temp)
+            return 0
+
+        # Interactive multi-turn terminal chat
+        print(f"{C_EM}Colchix Local Chat{C_RST} ({base_url}) — commands: {C_WHT}/clear{C_RST}, {C_WHT}/system <text>{C_RST}, {C_WHT}/exit{C_RST}")
+        while True:
+            try:
+                user_in = input(f"\n{C_WHT}you > {C_RST}").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not user_in:
+                continue
+            if user_in in ("/exit", "/quit", "exit", "quit"):
+                break
+            if user_in == "/clear":
+                messages = [{"role": "system", "content": args.system}] if args.system else []
+                print(f"{C_DIM}[conversation history cleared]{C_RST}")
+                continue
+            if user_in.startswith("/system "):
+                args.system = user_in[8:].strip()
+                messages = [{"role": "system", "content": args.system}]
+                print(f"{C_DIM}[system prompt updated & history reset]{C_RST}")
+                continue
+
+            messages.append({"role": "user", "content": user_in})
+            sys.stdout.write(f"\n{C_EM}themis > {C_RST}")
+            sys.stdout.flush()
+            reply = stream_completion(base_url, args.api_key, messages, args.temp)
+            if reply:
+                messages.append({"role": "assistant", "content": reply})
+
+        return 0
+    finally:
+        if spawned_proc is not None and not args.keep_server and spawned_proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(spawned_proc.pid), signal.SIGTERM)
+                spawned_proc.wait(timeout=5)
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

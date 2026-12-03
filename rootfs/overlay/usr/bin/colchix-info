@@ -74,7 +74,7 @@ cat <<EOF
                            ${C_WHT}Data${R}   : ${DATA_INFO}  ${C_GRY}|${R} ${C_WHT}Model${R}: ${ACTIVE_MODEL}
 
 ${C_GRN}  ===========================================================================${R}
-  ${C_WHT}Appliance${R} : colchix | wifi-connect | fetch-model | use-model | start-llm
+  ${C_WHT}Appliance${R} : colchix | chat | start-llm | fetch-model | use-model | wifi-connect
   ${C_WHT}Storage${R}   : rw-data / ro-data (/ & /data: RO, /ram: 384M) | export-ram
   ${C_WHT}System${R}    : flash-to-ssd | ssh-toggle <on|off> | set-keymap | colchix-splash
   ${C_WHT}Dev Suite${R} : git | gcc / g++ / make / cmake / samu | python3 / pip / cython

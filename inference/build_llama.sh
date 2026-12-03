@@ -44,6 +44,9 @@ docker run --rm \
             ninja \
             binutils \
             linux-headers \
+            ca-certificates \
+            curl \
+            python3 \
             git
 
         mkdir -p /tmp/build
@@ -75,7 +78,7 @@ docker run --rm \
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_SERVER=ON \
             -DLLAMA_BUILD_TOOLS=ON \
-            -DLLAMA_USE_PREBUILT_UI=OFF \
+            -DLLAMA_USE_PREBUILT_UI=ON \
             -DLLAMA_CONNECT=OFF
 
         cmake --build /tmp/build --target llama-server llama-cli -j"$(nproc)"
