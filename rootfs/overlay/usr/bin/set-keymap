@@ -1,0 +1,54 @@
+#!/bin/sh
+# Switch Linux virtual console (/dev/tty1) keyboard layout using BusyBox loadkmap + kbd-bkeymaps.
+set -eu
+
+BKEYMAPS_DIR="/usr/share/bkeymaps"
+
+usage() {
+    cat <<'EOF'
+Usage:
+  set-keymap <layout>    Load console keymap (e.g., 'it', 'us', 'de', 'fr', 'uk')
+  set-keymap --list      List available keymap layouts
+  set-keymap --help      Show this help message
+
+Default boot keymap: it (Italian).
+EOF
+}
+
+case "${1:-}" in
+    ""|-h|--help)
+        usage
+        exit 0
+        ;;
+    --list)
+        find "$BKEYMAPS_DIR" -type f -name '*.bmap.gz' 2>/dev/null | sed 's|.*/||; s|\.bmap\.gz$||' | sort -u
+        exit 0
+        ;;
+esac
+
+LAYOUT="$1"
+MAP_FILE=""
+for candidate in \
+    "$BKEYMAPS_DIR/${LAYOUT}/${LAYOUT}.bmap.gz" \
+    "$BKEYMAPS_DIR/${LAYOUT}.bmap.gz" \
+    $(find "$BKEYMAPS_DIR" -type f -name "${LAYOUT}.bmap.gz" 2>/dev/null | head -n1)
+do
+    if [ -r "$candidate" ]; then
+        MAP_FILE="$candidate"
+        break
+    fi
+done
+
+if [ -z "$MAP_FILE" ]; then
+    echo "[set-keymap] ERROR: Keymap '$LAYOUT' not found under $BKEYMAPS_DIR." >&2
+    echo "[set-keymap] Run 'set-keymap --list' to see available layouts." >&2
+    exit 1
+fi
+
+if [ ! -c /dev/tty1 ]; then
+    echo "[set-keymap] ERROR: /dev/tty1 virtual console not available." >&2
+    exit 1
+fi
+
+zcat "$MAP_FILE" | loadkmap >/dev/tty1
+echo "[set-keymap] Loaded console keymap: $LAYOUT ($MAP_FILE)"

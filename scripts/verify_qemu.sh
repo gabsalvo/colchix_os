@@ -300,9 +300,11 @@ try:
 
     # 5. Assert helper CLIs --help exit 0
     print("[qemu-verify] [5/5] Verifying helper CLI --help commands...", flush=True)
-    for cli in ("fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle"):
+    for cli in ("fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
         rc, out = run_cmd(f"{cli} --help")
         assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
+    rc, it_map = run_cmd("test -r /usr/share/bkeymaps/it/it.bmap.gz")
+    assert rc == 0, "Italian keymap /usr/share/bkeymaps/it/it.bmap.gz missing"
     rc, presets_out = run_cmd("fetch-model --list-presets")
     assert rc == 0 and "flint40b" in presets_out and "gemma4-12b" in presets_out, f"fetch-model --list-presets failed: {presets_out}"
     print("[qemu-verify] PASS [5/5]: All helper CLIs and model presets exited 0!", flush=True)

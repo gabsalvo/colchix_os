@@ -40,6 +40,7 @@ docker run --rm \
             alpine-keys \
             busybox \
             busybox-binsh \
+            kbd-bkeymaps \
             musl \
             libstdc++ \
             libgcc \
@@ -91,7 +92,8 @@ docker run --rm \
             /rootfs/usr/bin/start-llm \
             /rootfs/usr/bin/export-ram \
             /rootfs/usr/bin/flash-to-ssd \
-            /rootfs/usr/bin/ssh-toggle
+            /rootfs/usr/bin/ssh-toggle \
+            /rootfs/usr/bin/set-keymap
 
         # Enforce executable permissions on init, tuning script, and all helper CLIs
         chmod 0755 \
@@ -105,7 +107,8 @@ docker run --rm \
             /rootfs/usr/bin/start-llm \
             /rootfs/usr/bin/export-ram \
             /rootfs/usr/bin/flash-to-ssd \
-            /rootfs/usr/bin/ssh-toggle
+            /rootfs/usr/bin/ssh-toggle \
+            /rootfs/usr/bin/set-keymap
 
         # Strip apk cache/docs/manpages to keep ROOT_RO lean
         rm -rf \
@@ -167,6 +170,12 @@ docker run --rm \
                 fi
             fi
         done
+
+        # Verify Italian default console keymap exists
+        if [ ! -r /rootfs/usr/share/bkeymaps/it/it.bmap.gz ]; then
+            echo "[rootfs] ERROR: Italian keymap /usr/share/bkeymaps/it/it.bmap.gz missing!" >&2
+            exit 1
+        fi
 
         echo "[rootfs] Verifying llama-server shared library resolution inside rootfs chroot:"
         chroot /rootfs /usr/bin/ldd /usr/local/bin/llama-server || true

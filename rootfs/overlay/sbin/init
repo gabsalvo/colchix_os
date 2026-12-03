@@ -63,8 +63,11 @@ else
     echo "[init] WARNING: USER_DATA partition (PARTUUID=$DATA_PARTUUID) not found!" >> /ram/var/log/boot.log
 fi
 
-# 4. Basic system identity & loopback networking
+# 4. Basic system identity, Italian default console keymap & loopback networking
 hostname -F /etc/hostname 2>/dev/null || hostname themis
+if [ -c /dev/tty1 ] && [ -r /usr/share/bkeymaps/it/it.bmap.gz ]; then
+    zcat /usr/share/bkeymaps/it/it.bmap.gz | loadkmap >/dev/tty1 2>>/ram/var/log/boot.log || true
+fi
 ip link set lo up 2>/dev/null || true
 
 # 5. Skylake CPU, memory, HWP EPP & Intel RAPL power tuning (non-fatal for QEMU compatibility)
