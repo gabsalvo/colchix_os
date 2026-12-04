@@ -35,14 +35,18 @@ mkdir -p \
 chmod 1777 /ram/tmp /ram/var/tmp
 chmod 0755 /ram/var/empty /ram/run/dbus
 chmod 0700 /ram/root /ram/etc/ssh /ram/var/lib/iwd /ram/var/lib/dhcpcd
-chown messagebus:messagebus /ram/run/dbus 2>/dev/null || true
-chown dhcpcd:dhcpcd /ram/var/lib/dhcpcd 2>/dev/null || chown nobody:nobody /ram/var/lib/dhcpcd 2>/dev/null || true
-ln -snf /ram/run /ram/var/run
-: > /ram/etc/resolv.conf
+if [ -r /etc/passwd.ro ]; then
+    cp /etc/passwd.ro /ram/etc/passwd
+    chmod 0644 /ram/etc/passwd
+fi
 if [ -r /etc/shadow.ro ]; then
     cp /etc/shadow.ro /ram/etc/shadow
     chmod 0640 /ram/etc/shadow
 fi
+chown messagebus:messagebus /ram/run/dbus 2>/dev/null || true
+chown dhcpcd:dhcpcd /ram/var/lib/dhcpcd 2>/dev/null || chown nobody:nobody /ram/var/lib/dhcpcd 2>/dev/null || true
+ln -snf /ram/run /ram/var/run
+: > /ram/etc/resolv.conf
 if command -v dbus-uuidgen >/dev/null 2>&1; then
     dbus-uuidgen > /ram/etc/machine-id 2>/dev/null || echo "c01c4184030000000000000000000001" > /ram/etc/machine-id
 else

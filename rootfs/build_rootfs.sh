@@ -157,8 +157,10 @@ docker run --rm \
             /rootfs/usr/share/info \
             /rootfs/var/cache/apk/*
 
-        # Preserve read-only shadow template so /etc/shadow -> /ram/etc/shadow lets 'passwd' work in RAM
+        # Preserve read-only passwd & shadow templates so 'passwd' works cleanly in /ram/etc
+        cp /rootfs/etc/passwd /rootfs/etc/passwd.ro
         cp /rootfs/etc/shadow /rootfs/etc/shadow.ro
+        chmod 0644 /rootfs/etc/passwd.ro
         chmod 0640 /rootfs/etc/shadow.ro
 
         # Replace writable directories/files with symlinks into 384M tmpfs /ram
@@ -169,6 +171,7 @@ docker run --rm \
             /rootfs/root \
             /rootfs/etc/resolv.conf \
             /rootfs/etc/machine-id \
+            /rootfs/etc/passwd \
             /rootfs/etc/shadow \
             /rootfs/etc/mtab
 
@@ -178,6 +181,7 @@ docker run --rm \
         ln -snf /ram/root /rootfs/root
         ln -snf /ram/etc/resolv.conf /rootfs/etc/resolv.conf
         ln -snf /ram/etc/machine-id /rootfs/etc/machine-id
+        ln -snf /ram/etc/passwd /rootfs/etc/passwd
         ln -snf /ram/etc/shadow /rootfs/etc/shadow
         ln -snf /proc/mounts /rootfs/etc/mtab
 
