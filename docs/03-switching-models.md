@@ -63,7 +63,9 @@ If Wi-Fi drops or you press `Ctrl+C`, simply run the **exact same `fetch-model` 
 # List installed GGUF files and see which one is currently active
 use-model
 
-# Point /data/models/active.gguf to another installed model (handles rw/ro safely)
+# Point /data/models/active.gguf to another installed model using preset alias or filename
+use-model gemma4-12b
+use-model flint40b
 use-model gemma4-12b-qat-uncensored-q4_k_m.gguf
 
 # Launch the newly active model

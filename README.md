@@ -4,8 +4,9 @@ Bare-minimum monolithic **Linux 6.12 LTS** + Skylake-tuned **`llama.cpp`** local
 
 - **Latest Release Image (`skylake-llm-840g3.img.xz` + `SHA256SUMS.txt`):**  
   https://github.com/gabsalvo/ai_os/releases/tag/latest
-- **Footprint:** **~23 MB idle OS RAM** (verified in headless OVMF + QEMU `-cpu Skylake-Client -m 4096`), leaving ~15.6 GiB DDR4 free for models & KV cache.
-- **Boot Experience:** Direct UEFI `EFI_STUB` boot (no GRUB, no initramfs) → 60 FPS `/dev/fb0` **Colchix Monolith Ignition** splash (~3.80 s, `KD_GRAPHICS`, press any key to skip, 0 MB RAM left behind) → solid-emerald Colchix ASCII console on `themis:/#` with **Italian (`it`)** default console keymap.
+- **Footprint:** **~31 MB idle OS RAM** with live Gigabit Ethernet + DHCP active (~23 MB offline; verified in headless OVMF + QEMU `-cpu Skylake-Client -m 4096`), leaving ~15.6+ GiB DDR4 free for models & KV cache.
+- **Boot Experience:** Direct UEFI `EFI_STUB` boot (no GRUB, no initramfs) → 60 FPS `/dev/fb0` **Colchix Monolith Ignition** splash (~3.80 s, `KD_GRAPHICS`, press any key to skip, 0 MB RAM left behind) → solid-emerald Colchix ASCII console on `themis:/#` with **Italian (`it`)** default console keymap (re-display anytime with `colchix`).
+- **Chat Locally or Over Wi-Fi/LAN:** Run `chat` right on the laptop console for streaming terminal chat, or run `start-llm --lan` to open the built-in browser Chat UI at `http://<themis-ip>:8080` + OpenAI/Anthropic APIs.
 - **Built-in Developer Suite:** Pre-installed `git`, `gcc`/`g++`/`make`/`cmake`/`samu` (`build-base` + `linux-headers`), `python3` + `pip` + `python3-dev` + `cython` (Python-to-native compiler), `tmux`, `nano`, `htop`, `sqlite3`, `rsync`, `curl`, `jq`, and `openssl`.
 - **Zero-Write Runtime:** Immutable read-only `/` (`ROOT_RO`), read-only `/data` (`USER_DATA`, expanded to ~248 GB on SSD), and a 384 MiB ephemeral `tmpfs` at `/ram`.
 
@@ -39,7 +40,8 @@ wifi-connect "YourSSID" "YourPassword"
 fetch-model --list-presets
 fetch-model --preset flint40b
 
-# 4. Launch Skylake-tuned OpenAI/Anthropic-compatible llama-server:
+# 4. Talk to the model locally in the terminal, or serve LAN Web UI + API:
+chat
 start-llm --lan -- --api-key "replace-with-secret"
 ```
 
@@ -51,6 +53,6 @@ start-llm --lan -- --api-key "replace-with-secret"
 - [`kernel/build_kernel.sh`](kernel/build_kernel.sh) — Monolithic Linux 6.12 LTS Skylake kernel + dynamic firmware decompression & bundling (`i915` DMC, `iwlwifi` 8000C/7265D, `regulatory.db`).
 - [`inference/build_llama.sh`](inference/build_llama.sh) — Alpine/musl Skylake AVX2 + FMA3 + F16C + BMI2 `llama-server` & `llama-cli` builder (disassembly-verified 0 AVX-512 instructions).
 - [`splash/colchix_splash.c`](splash/colchix_splash.c) & [`splash/build_splash.sh`](splash/build_splash.sh) — 60 FPS `/dev/fb0` **Colchix Monolith Ignition** boot splash (~3.80 s, `KD_GRAPHICS`, off-screen back-buffer, `pwrite()` + `FBIOPAN_DISPLAY` FBC flush, dynamic resolution/stride).
-- [`rootfs/build_rootfs.sh`](rootfs/build_rootfs.sh) & `rootfs/overlay/` — Alpine 3.23 musl rootfs, custom BusyBox `/sbin/init`, Skylake CPU/HWP/RAPL tuning, Italian default keymap, and helper CLIs (`fetch-model`, `use-model`, `start-llm`, `wifi-connect`, `rw-data`, `ro-data`, `export-ram`, `flash-to-ssd`, `ssh-toggle`, `set-keymap`).
+- [`rootfs/build_rootfs.sh`](rootfs/build_rootfs.sh) & `rootfs/overlay/` — Alpine 3.23 musl rootfs, custom BusyBox `/sbin/init`, Skylake CPU/HWP/RAPL tuning, Italian default keymap, and helper CLIs (`colchix`, `chat`, `fetch-model`, `use-model`, `start-llm`, `wifi-connect`, `rw-data`, `ro-data`, `export-ram`, `flash-to-ssd`, `ssh-toggle`, `set-keymap`).
 - [`image/build_image.sh`](image/build_image.sh) — Pure-userspace 3-partition GPT image builder (`mkfs.vfat`, `mcopy`, `mkfs.ext4 -d`, `sfdisk`, `dd conv=notrunc`; zero `losetup`/`mount`).
 - [`scripts/verify_qemu.sh`](scripts/verify_qemu.sh) — Automated OVMF + `qemu-system-x86_64 -cpu Skylake-Client -m 4096` verification suite.

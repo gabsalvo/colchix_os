@@ -7,14 +7,14 @@ Every time `themis` powers on:
 2. **Custom BusyBox `/sbin/init`:**
    - Mounts `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/sys/firmware/efi/efivars`, and remounts `/` as `ro,noatime`.
    - Mounts a **384 MiB `tmpfs`** at `/ram` backing `/tmp`, `/var`, `/run`, `/root`, `/etc/resolv.conf`, `/etc/machine-id`, and `/ram/out`.
-   - Starts `/usr/local/bin/colchix-splash` (60 FPS `/dev/fb0` **Colchix AI — Neural Convergence**, locked via `KD_GRAPHICS` on `tty1`, ~1.85 s, press any key to skip) **in parallel** with boot initialization.
+   - Starts `/usr/local/bin/colchix-splash` (60 FPS `/dev/fb0` **Colchix Monolith Ignition**, locked via `KD_GRAPHICS` on `tty1`, ~3.80 s, press any key to skip) **in parallel** with boot initialization.
    - Mounts `USER_DATA` (`PARTUUID=11111111-2222-3333-4444-555555555503`) read-only (`ro,noatime`) at `/data`.
    - Sets hostname `themis`, loads the default **Italian (`it`)** console keymap onto `/dev/tty1`, and brings up loopback `lo`.
    - Runs `/usr/local/sbin/skylake-tune.sh` (logs to `/ram/var/log/boot.log`): sets CPU governor and HWP EPP to `performance`, THP to `always` (`defer+madvise`), `vm.overcommit_memory=1`, and attempts Intel RAPL `PL1=22W` / `PL2=25W`.
-   - Starts `dhcpcd -b -q eth0` in the background if wired Ethernet (`e1000e`) is present.
-   - Waits for splash cleanup (`KD_TEXT` restore + black screen clear) and opens interactive root shells on `/dev/tty1` and `/dev/ttyS0` with `/data/bin` prepended to `$PATH`.
+   - Starts `dhcpcd -b -q eth0` in the background if wired Ethernet (`e1000e`) is present (populating `/ram/etc/resolv.conf` via `/etc/dhcpcd.exit-hook`).
+   - Waits for splash cleanup (`KD_TEXT` restore + black screen clear), renders the Colchix ASCII startup banner (`colchix`), and opens interactive root shells on `/dev/tty1` and `/dev/ttyS0` with `/data/bin` prepended to `$PATH`.
 
-> Change keyboard layout anytime with `set-keymap us` (or `set-keymap --list`).
+> Change keyboard layout anytime with `set-keymap us` (or `set-keymap --list`), and re-print the Colchix ASCII logo + live system telemetry anytime with `colchix` (or `colchix-info`).
 
 ---
 
@@ -27,17 +27,20 @@ Automatic via `dhcpcd` on boot. Check your IP:
 ip -4 addr show dev eth0
 ```
 
-### Wi-Fi (`wlan0`, Intel 8260 / 7265D via `iwd` + `dhcpcd`)
-`dbus-daemon` and `iwd` stay completely stopped at boot (0 idle RAM) and launch on demand when you run `wifi-connect`:
+### Wi-Fi (`wlan0`, Intel 8260 / 7265D via `iwd` + `wpa_supplicant` fallback + `dhcpcd`)
+`dbus-daemon`, `iwd`, and `wpa_supplicant` stay completely stopped at boot (0 idle RAM) and launch on demand when you run `wifi-connect`:
 
 ```sh
-# Connect to WPA2/WPA3 Wi-Fi
+# Scan nearby Wi-Fi networks
+wifi-connect --scan
+
+# Connect to WPA2/WPA3 Wi-Fi (tries iwd first, auto-falls back to wpa_supplicant if needed)
 wifi-connect "YourSSID" "YourPassword"
 
 # Open network (no passphrase)
 wifi-connect "OpenSSID"
 
-# Check link state & IPv4 address
+# Check link state, IPv4 address & DNS
 wifi-connect --status
 
 # Disconnect
@@ -48,10 +51,21 @@ wifi-connect --disconnect
 
 ---
 
-## 3. Running `start-llm` (Localhost vs LAN + Extra `llama-server` Flags)
+## 3. Talking Locally (`chat`) vs Serving Web UI & LAN API (`start-llm`)
 
+### Local Terminal Chat on `themis` (`chat`)
+```sh
+# Interactive multi-turn REPL (auto-starts start-llm in background if not already running)
+chat
+
+# One-shot prompt from shell
+chat "Summarize Skylake AVX2 FMA3 in two bullet points"
+```
+Inside `chat`, type `/clear` to reset context, `/system <prompt>` to change the system prompt, or `/exit` to quit.
+
+### Running `start-llm` (Built-In Browser Chat UI + OpenAI/Anthropic API)
 `start-llm` pins `/usr/local/bin/llama-server` to CPUs `0-3` via `taskset` with Skylake i5-6200U defaults:
-`--threads 2 --threads-batch 4 --ctx-size 16384 --cache-type-k q8_0 --cache-type-v q4_0 --flash-attn on --mmap --no-warmup --jinja`.
+`--threads 2 --threads-batch 4 --ctx-size 16384 --cache-type-k q8_0 --cache-type-v q4_0 --flash-attn on --mmap --no-warmup --jinja`, **and serves `llama.cpp`'s built-in ChatGPT-style Web UI at `http://<themis-ip>:8080`** (disable UI anytime with `-- --no-webui`).
 
 | Command | Behavior |
 | --- | --- |
@@ -128,7 +142,7 @@ export ANTHROPIC_API_KEY="replace-with-long-random-secret"
 
 ## 5. Optional Ephemeral SSH (`ssh-toggle`)
 
-OpenSSH is **off by default** (0 idle RAM). Host keys are generated into `/ram/etc/ssh/ssh_host_ed25519_key` on demand. Because `/` (and `/etc/shadow`) is read-only, configure key-based authentication in `/data/ssh/authorized_keys`:
+OpenSSH is **off by default** (0 idle RAM). Host keys are generated into `/ram/etc/ssh/ssh_host_ed25519_key` on demand. You can either set an ephemeral session password in RAM (`passwd`, backed by `/ram/etc/shadow`) or store persistent SSH keys in `/data/ssh/authorized_keys`:
 
 ```sh
 # One-time setup: add your SSH public key to /data/ssh/authorized_keys
