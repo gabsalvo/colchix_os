@@ -10,8 +10,21 @@ case "${1:-}" in
         ;;
 esac
 
+if ! mountpoint -q /data 2>/dev/null; then
+    echo "[ro-data] ERROR: /data is not mounted." >&2
+    exit 1
+fi
+
 sync
-if ! mount -o remount,ro,noatime /data; then
+DATA_DEV="$(awk '$2 == "/data" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null || true)"
+if [ -n "$DATA_DEV" ]; then
+    REMOUNT_OK=1
+    mount -o remount,ro,noatime "$DATA_DEV" /data || REMOUNT_OK=0
+else
+    REMOUNT_OK=1
+    mount -o remount,ro,noatime /data || REMOUNT_OK=0
+fi
+if [ "$REMOUNT_OK" -ne 1 ]; then
     echo "[ro-data] ERROR: /data is currently busy (cd out of /data and close open files on /data, then retry)." >&2
     exit 1
 fi

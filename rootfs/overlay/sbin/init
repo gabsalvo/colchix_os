@@ -14,10 +14,7 @@ mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t tmpfs -o mode=1777 tmpfs /dev/shm 2>/dev/null || true
 mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
 
-# Ensure root filesystem stays read-only with zero atime writes
-mount -o remount,ro,noatime / 2>/dev/null || true
-
-# 2. Mount 384 MB ephemeral RAM tmpfs at /ram backing /tmp, /var, /run, /root, /etc/resolv.conf, /ram/out
+# 2. Mount 384 MB ephemeral RAM tmpfs at /ram backing /tmp, /var, /run, /root, /etc/fstab, /etc/resolv.conf, /ram/out
 mount -t tmpfs -o size=384M,mode=0755 tmpfs /ram
 mkdir -p \
     /ram/tmp \
@@ -71,21 +68,33 @@ if [ -x /usr/local/bin/colchix-splash ] && [ -c /dev/tty1 ]; then
     SPLASH_PID="$!"
 fi
 
-# 3. Mount USER_DATA partition (Part 3) read-only at /data — prefer same physical disk as '/'
+# 3. Detect active boot disk (USB ...502/...503 vs SSD ...602/...603), write /ram/etc/fstab,
+#    remount '/' ro,noatime, and mount USER_DATA (Part 3) read-only at /data.
+ROOT_PARTUUID="11111111-2222-3333-4444-555555555502"
 DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
 # Internal-SSD installs (flash-to-ssd) use their own IDs: root ...602, data ...603
 case "$(cat /proc/cmdline 2>/dev/null)" in
-    *555555555602*) DATA_PARTUUID="11111111-2222-3333-4444-555555555603" ;;
+    *555555555602*)
+        ROOT_PARTUUID="11111111-2222-3333-4444-555555555602"
+        DATA_PARTUUID="11111111-2222-3333-4444-555555555603"
+        ;;
 esac
+ROOT_DEV=""
 DATA_DEV=""
 ROOT_DEVNUM="$(mountpoint -d / 2>/dev/null || true)"
 if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
-    BOOT_DISK="$(basename "$(dirname "$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")")")"
+    ROOT_SYS="$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")"
+    ROOT_NAME="$(basename "$ROOT_SYS")"
+    BOOT_DISK="$(basename "$(dirname "$ROOT_SYS")")"
+    [ -b "/dev/$ROOT_NAME" ] && ROOT_DEV="/dev/$ROOT_NAME"
     case "$BOOT_DISK" in
         *[0-9]) CAND="/dev/${BOOT_DISK}p3" ;;
         *)      CAND="/dev/${BOOT_DISK}3" ;;
     esac
     [ -b "$CAND" ] && DATA_DEV="$CAND"
+fi
+if [ -z "$ROOT_DEV" ]; then
+    ROOT_DEV="$(blkid -t "PARTUUID=$ROOT_PARTUUID" -o device 2>/dev/null | head -n1 || true)"
 fi
 if [ -z "$DATA_DEV" ]; then
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -93,6 +102,24 @@ if [ -z "$DATA_DEV" ]; then
         [ -n "$DATA_DEV" ] && break
         sleep 0.5
     done
+fi
+
+ROOT_SPEC="${ROOT_DEV:-PARTUUID=$ROOT_PARTUUID}"
+DATA_SPEC="${DATA_DEV:-PARTUUID=$DATA_PARTUUID}"
+cat > /ram/etc/fstab <<EOF
+${ROOT_SPEC}  /      ext4   ro,noatime                0 1
+${DATA_SPEC}  /data  ext4   ro,noatime                0 2
+tmpfs         /ram   tmpfs  size=384M,mode=0755       0 0
+proc          /proc  proc   defaults                  0 0
+sysfs         /sys   sysfs  defaults                  0 0
+EOF
+chmod 0644 /ram/etc/fstab
+
+# Ensure root filesystem stays read-only with zero atime writes
+if [ -n "$ROOT_DEV" ]; then
+    mount -o remount,ro,noatime "$ROOT_DEV" / 2>>/ram/var/log/boot.log || true
+else
+    mount -o remount,ro,noatime / 2>>/ram/var/log/boot.log || true
 fi
 
 if [ -n "$DATA_DEV" ]; then

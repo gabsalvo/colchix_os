@@ -93,6 +93,10 @@ case "${1:-}" in
                     "gemma4-12b-qat-uncensored-q4_k_m.gguf"
                 ;;
             all)
+                if ! mountpoint -q /data 2>/dev/null; then
+                    echo "[fetch-model] ERROR: /data is not mounted." >&2
+                    exit 1
+                fi
                 AVAIL_GB="$(df -Pk /data 2>/dev/null | awk 'END {print int($4 / 1048576)}' || echo 0)"
                 if [ "${AVAIL_GB:-0}" -lt 45 ]; then
                     echo "[fetch-model] WARNING: /data reports only ~${AVAIL_GB} GiB free (~42 GiB needed for all 4 models)." >&2
@@ -150,6 +154,11 @@ if [ -z "$OUT_NAME" ] || [ "$OUT_NAME" = "." ] || [ "$OUT_NAME" = ".." ]; then
     exit 1
 fi
 
+if ! mountpoint -q /data 2>/dev/null; then
+    echo "[fetch-model] ERROR: /data is not mounted." >&2
+    exit 1
+fi
+
 # Warn early if /data is still the tiny 128 MB USB stub
 AVAIL_MB="$(df -Pk /data 2>/dev/null | awk 'END {print int($4 / 1024)}' || echo 0)"
 if [ "${AVAIL_MB:-0}" -lt 256 ]; then
@@ -162,12 +171,26 @@ PART_FILE="${MODELS_DIR}/${OUT_NAME}.part"
 FINAL_FILE="${MODELS_DIR}/${OUT_NAME}"
 ACTIVE_LINK="${MODELS_DIR}/active.gguf"
 
+remount_data() {
+    MODE="$1"
+    DATA_DEV="$(awk '$2 == "/data" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null || true)"
+    if [ -n "$DATA_DEV" ]; then
+        mount -o "remount,${MODE},noatime" "$DATA_DEV" /data
+    else
+        mount -o "remount,${MODE},noatime" /data
+    fi
+}
+
 REMOUNTED_RW=0
 cleanup() {
     if [ "$REMOUNTED_RW" -eq 1 ]; then
+        REMOUNTED_RW=0
         sync || true
-        mount -o remount,ro,noatime /data 2>/dev/null || true
-        echo "[fetch-model] /data remounted READ-ONLY."
+        if remount_data ro 2>/dev/null; then
+            echo "[fetch-model] /data remounted READ-ONLY."
+        else
+            echo "[fetch-model] WARNING: Could not remount /data read-only (busy); run 'ro-data' when idle." >&2
+        fi
     fi
 }
 trap cleanup EXIT INT TERM
@@ -176,7 +199,7 @@ if [ -f "$FINAL_FILE" ] && [ "${FORCE_DOWNLOAD:-0}" != "1" ]; then
     EXIST_MAGIC="$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(4); print(d.hex())' "$FINAL_FILE" 2>/dev/null || true)"
     if [ "$EXIST_MAGIC" = "47475546" ]; then
         echo "[fetch-model] Valid GGUF already present at $FINAL_FILE — setting active.gguf (set FORCE_DOWNLOAD=1 to re-download)."
-        mount -o remount,rw,noatime /data
+        remount_data rw
         REMOUNTED_RW=1
         ln -snf "$OUT_NAME" "$ACTIVE_LINK"
         sync
@@ -185,7 +208,7 @@ if [ -f "$FINAL_FILE" ] && [ "${FORCE_DOWNLOAD:-0}" != "1" ]; then
 fi
 
 echo "[fetch-model] Remounting /data read-write..."
-mount -o remount,rw,noatime /data
+remount_data rw
 REMOUNTED_RW=1
 mkdir -p "$MODELS_DIR"
 

@@ -97,18 +97,34 @@ fi
 
 TARGET_REAL="$(readlink -f "$TARGET")"
 SRC_REAL="$(readlink -f "$SRC_DISK")"
+CMDLINE_NOW="$(cat /proc/cmdline 2>/dev/null || true)"
 if [ "$TARGET_REAL" = "$SRC_REAL" ]; then
     echo "[flash-to-ssd] ERROR: Target ($TARGET_REAL) is the active boot disk! Refusing to overwrite self." >&2
-    if [ "$(cat "/sys/block/$(basename "$TARGET_REAL")/removable" 2>/dev/null || echo 1)" = "0" ]; then
-        echo "" >&2
-        echo "  If you booted from the USB stick, $TARGET_REAL holds an older Colchix install with the same" >&2
-        echo "  partition IDs, so Linux started the system from $TARGET_REAL instead of the USB. One-time fix:" >&2
-        echo "    sfdisk --force --no-reread --part-uuid $TARGET_REAL 2 \$(cat /proc/sys/kernel/random/uuid)" >&2
-        echo "    reboot -f      # boot from the USB again, then re-run: flash-to-ssd $TARGET_REAL" >&2
-        echo "  (This makes the old install on $TARGET_REAL unbootable until it is re-flashed.)" >&2
-    fi
+    case "$CMDLINE_NOW" in
+        *555555555602*)
+            echo "  You are currently booted from the internal SSD install. To re-flash, boot from the Colchix USB stick (F9 -> UEFI USB)." >&2
+            ;;
+        *)
+            if [ "$(cat "/sys/block/$(basename "$TARGET_REAL")/removable" 2>/dev/null || echo 1)" = "0" ]; then
+                echo "" >&2
+                echo "  If you booted from the USB stick, $TARGET_REAL holds an older Colchix install with the same" >&2
+                echo "  partition IDs, so Linux started the system from $TARGET_REAL instead of the USB. One-time fix:" >&2
+                echo "    sfdisk --force --no-reread --part-uuid $TARGET_REAL 2 \$(cat /proc/sys/kernel/random/uuid)" >&2
+                echo "    reboot -f      # boot from the USB again, then re-run: flash-to-ssd $TARGET_REAL" >&2
+                echo "  (This makes the old install on $TARGET_REAL unbootable until it is re-flashed.)" >&2
+            fi
+            ;;
+    esac
     exit 1
 fi
+
+case "$CMDLINE_NOW" in
+    *555555555602*)
+        echo "[flash-to-ssd] ERROR: Currently booted from an internal SSD install (PARTUUID=...602)." >&2
+        echo "[flash-to-ssd] Boot from the Colchix OS USB stick (F9 -> UEFI USB) to clone a clean image." >&2
+        exit 1
+        ;;
+esac
 
 TARGET_BYTES="$(blockdev --getsize64 "$TARGET_REAL" 2>/dev/null || echo 0)"
 if [ "$TARGET_BYTES" -gt 0 ] && [ "$TARGET_BYTES" -lt 1344274432 ]; then
@@ -180,16 +196,20 @@ if [ ! -b "$TARGET_P1" ]; then
     exit 1
 fi
 ESP_MNT="/ram/mnt/ssd-esp"
+cleanup_esp() {
+    umount "$ESP_MNT" 2>/dev/null || true
+}
+trap cleanup_esp EXIT INT TERM
 mkdir -p "$ESP_MNT"
 mount -t vfat "$TARGET_P1" "$ESP_MNT"
 if [ ! -s "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" ]; then
-    umount "$ESP_MNT" 2>/dev/null || true
     echo "[flash-to-ssd] ERROR: EFI/COLCHIX/BOOTX64-SSD.EFI missing on the boot medium (image too old?)." >&2
     exit 1
 fi
 cp "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" "$ESP_MNT/EFI/BOOT/BOOTX64.EFI"
 sync
 umount "$ESP_MNT"
+trap - EXIT INT TERM
 
 echo "[flash-to-ssd] Assigning SSD partition IDs ..."
 sfdisk --force --no-reread --disk-id "$TARGET_REAL" 11111111-2222-3333-4444-555555555600 >/dev/null

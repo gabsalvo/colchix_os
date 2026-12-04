@@ -22,6 +22,10 @@ case "${1:-}" in
         exit 0
         ;;
     "")
+        if ! mountpoint -q /data 2>/dev/null; then
+            echo "[use-model] ERROR: /data is not mounted." >&2
+            exit 1
+        fi
         echo "Installed GGUF models in $MODELS_DIR:"
         ls -lh "$MODELS_DIR"/*.gguf 2>/dev/null || echo "  (none installed yet — run: fetch-model --list-presets)"
         if [ -L "$MODELS_DIR/active.gguf" ]; then
@@ -30,6 +34,11 @@ case "${1:-}" in
         exit 0
         ;;
 esac
+
+if ! mountpoint -q /data 2>/dev/null; then
+    echo "[use-model] ERROR: /data is not mounted." >&2
+    exit 1
+fi
 
 case "$1" in
     flint40b)           TARGET="flint-40b-a2.5b-abliterated-12g.gguf" ;;
@@ -47,13 +56,28 @@ if [ ! -f "$MODELS_DIR/$TARGET" ]; then
     exit 1
 fi
 
+remount_data() {
+    MODE="$1"
+    DATA_DEV="$(awk '$2 == "/data" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null || true)"
+    if [ -n "$DATA_DEV" ]; then
+        mount -o "remount,${MODE},noatime" "$DATA_DEV" /data
+    else
+        mount -o "remount,${MODE},noatime" /data
+    fi
+}
+
+REMOUNTED_RW=0
 cleanup() {
-    sync || true
-    mount -o remount,ro,noatime /data 2>/dev/null || true
+    if [ "$REMOUNTED_RW" -eq 1 ]; then
+        REMOUNTED_RW=0
+        sync || true
+        remount_data ro 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT INT TERM
 
-mount -o remount,rw,noatime /data
+remount_data rw
+REMOUNTED_RW=1
 ln -snf "$TARGET" "$MODELS_DIR/active.gguf"
 sync
 echo "[use-model] Active model switched to: $TARGET (run 'start-llm' to launch)"

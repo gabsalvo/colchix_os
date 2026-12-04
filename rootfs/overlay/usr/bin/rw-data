@@ -10,5 +10,15 @@ case "${1:-}" in
         ;;
 esac
 
-mount -o remount,rw,noatime /data
+if ! mountpoint -q /data 2>/dev/null; then
+    echo "[rw-data] ERROR: /data is not mounted." >&2
+    exit 1
+fi
+
+DATA_DEV="$(awk '$2 == "/data" { dev = $1 } END { print dev }' /proc/mounts 2>/dev/null || true)"
+if [ -n "$DATA_DEV" ]; then
+    mount -o remount,rw,noatime "$DATA_DEV" /data
+else
+    mount -o remount,rw,noatime /data
+fi
 echo "[rw-data] /data is now mounted READ-WRITE. Run 'ro-data' when finished."

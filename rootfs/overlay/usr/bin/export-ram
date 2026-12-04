@@ -47,6 +47,19 @@ if [ -z "$USB_DEV" ]; then
         [ -d "$blk" ] || continue
         DISK="$(basename "$blk")"
         [ "$DISK" = "$ROOT_DISK" ] && continue
+        # Skip Colchix OS boot media (installer USB ...502 or SSD ...602) during auto-detect
+        case "$DISK" in
+            *[0-9]) P2="/dev/${DISK}p2" ;;
+            *)      P2="/dev/${DISK}2" ;;
+        esac
+        if [ -b "$P2" ]; then
+            P2_PU="$(blkid -s PARTUUID -o value "$P2" 2>/dev/null || true)"
+            case "$P2_PU" in
+                11111111-2222-3333-4444-555555555502|11111111-2222-3333-4444-555555555602)
+                    continue
+                    ;;
+            esac
+        fi
         case "$DISK" in
             sd*)
                 RM="$(cat "$blk/removable" 2>/dev/null || echo 0)"

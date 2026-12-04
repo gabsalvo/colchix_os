@@ -113,7 +113,6 @@ docker run --rm \
             /rootfs/sbin/init \
             /rootfs/usr/local \
             /rootfs/etc/profile \
-            /rootfs/etc/fstab \
             /rootfs/etc/hosts \
             /rootfs/etc/hostname \
             /rootfs/etc/dhcpcd.exit-hook \
@@ -170,6 +169,7 @@ docker run --rm \
             /rootfs/var \
             /rootfs/run \
             /rootfs/root \
+            /rootfs/etc/fstab \
             /rootfs/etc/resolv.conf \
             /rootfs/etc/machine-id \
             /rootfs/etc/passwd \
@@ -180,6 +180,7 @@ docker run --rm \
         ln -snf /ram/var /rootfs/var
         ln -snf /ram/run /rootfs/run
         ln -snf /ram/root /rootfs/root
+        ln -snf /ram/etc/fstab /rootfs/etc/fstab
         ln -snf /ram/etc/resolv.conf /rootfs/etc/resolv.conf
         ln -snf /ram/etc/machine-id /rootfs/etc/machine-id
         ln -snf /ram/etc/passwd /rootfs/etc/passwd
