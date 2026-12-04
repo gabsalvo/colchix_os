@@ -147,6 +147,11 @@ if [ -d /sys/class/net/eth0 ]; then
     dhcpcd -b -q eth0 >>/ram/var/log/boot.log 2>&1 || true
 fi
 
+# 6a. Optional user boot script on /data (opt-in, runs in background; e.g., auto-connect Wi-Fi)
+if [ -x /data/scripts/boot.sh ]; then
+    /data/scripts/boot.sh >>/ram/var/log/boot.log 2>&1 &
+fi
+
 # 6b. Wait for splash to finish cleanly (clears /dev/fb0 & restores KD_TEXT) before handing over tty1
 if [ -n "$SPLASH_PID" ]; then
     wait "$SPLASH_PID" 2>/dev/null || true

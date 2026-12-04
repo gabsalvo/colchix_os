@@ -12,6 +12,7 @@ Every time `themis` powers on:
    - Sets hostname `themis`, loads the default **Italian (`it`)** console keymap onto `/dev/tty1`, and brings up loopback `lo`.
    - Runs `/usr/local/sbin/skylake-tune.sh` (logs to `/ram/var/log/boot.log`): sets CPU governor and HWP EPP to `performance`, THP to `always` (`defer+madvise`), `vm.overcommit_memory=1`, and attempts Intel RAPL `PL1=22W` / `PL2=25W`.
    - Starts `dhcpcd -b -q eth0` in the background if wired Ethernet (`e1000e`) is present (populating `/ram/etc/resolv.conf` via `/etc/dhcpcd.exit-hook`).
+   - If an executable `/data/scripts/boot.sh` exists (opt-in), runs it in the background with output logged to `/ram/var/log/boot.log` (for example, to auto-connect Wi-Fi on boot).
    - Waits for splash cleanup (`KD_TEXT` restore + black screen clear), renders the Colchix ASCII startup banner (`colchix`), and opens interactive root shells on `/dev/tty1` and `/dev/ttyS0` with `/data/bin` prepended to `$PATH`.
 
 > Change keyboard layout anytime with `set-keymap us` (or `set-keymap --list`), and re-print the Colchix ASCII logo + live system telemetry anytime with `colchix` (or `colchix-info`).
@@ -48,6 +49,29 @@ wifi-connect --disconnect
 ```
 
 *(Because `/var/lib/iwd` lives in `/ram`, Wi-Fi credentials are never written to disk and vanish on power-off.)*
+
+### Auto-Connecting Wi-Fi Permanently on Every Boot (Opt-In `/data/scripts/boot.sh`)
+If you prefer `themis` to automatically join your Wi-Fi network on every startup instead of running `wifi-connect` manually, create an executable `/data/scripts/boot.sh` on `/data`. `/sbin/init` automatically runs `/data/scripts/boot.sh` in the background at boot (output goes to `/ram/var/log/boot.log` so it never blocks the splash or console):
+
+```sh
+rw-data
+cat > /data/scripts/boot.sh <<'EOF'
+#!/bin/sh
+# Wait briefly for iwlwifi radio (phy0) to finish registering on fast SSD boots
+for _ in 1 2 3 4 5; do
+    [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ] && break
+    sleep 1
+done
+wifi-connect "YourSSID" "YourPassword"
+EOF
+chmod 0700 /data/scripts/boot.sh
+ro-data
+```
+
+Verify after reboot with `wifi-connect --status` or `cat /ram/var/log/boot.log`. To go back to offline-by-default amnesia mode anytime:
+```sh
+rw-data && rm -f /data/scripts/boot.sh && ro-data
+```
 
 ---
 

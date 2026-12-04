@@ -692,12 +692,13 @@ with QemuSession(
         f"SSD flash-to-ssd self-protection output unexpected (rc={rc}): {ssd_flash_guard}"
     )
 
-    # Stage persistent files across /data (models, bin, scripts, ssh) + ephemeral /ram file to verify across a cold reboot
+    # Stage persistent files across /data (models, bin, scripts, boot.sh hook, ssh) + ephemeral /ram file to verify across a cold reboot
     rc, stage_persist1 = run_cmd(
         "rw-data && "
         "python3 -c 'open(\"/data/models/persist-test.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00PERSIST\")' && "
         "printf '#!/bin/sh\\necho PERSIST_BIN_OK\\n' > /data/bin/persist-check && chmod 0755 /data/bin/persist-check && "
-        "echo 'PERSIST_SCRIPT_OK' > /data/scripts/persist.txt"
+        "echo 'PERSIST_SCRIPT_OK' > /data/scripts/persist.txt && "
+        "printf '#!/bin/sh\\necho BOOT_HOOK_OK > /ram/run/boot-hook.ok\\n' > /data/scripts/boot.sh && chmod 0700 /data/scripts/boot.sh"
     )
     assert rc == 0, f"Staging persistent /data files failed (rc={rc}): {stage_persist1}"
 
@@ -740,8 +741,10 @@ with QemuSession(
     )
     assert rc == 0, f"Post-reboot /data read-only check failed (rc={rc}): {rb_ro}"
 
-    # Confirm all /data files survived reboot + /data/bin executable works on $PATH + /ram amnesia held
+    # Confirm all /data files survived reboot + /data/bin executable works on $PATH + /data/scripts/boot.sh ran + /ram amnesia held
     rc, rb_persist = run_cmd(
+        "for _ in 1 2 3 4 5; do [ -f /ram/run/boot-hook.ok ] && break; sleep 0.5; done; "
+        "grep -qx 'BOOT_HOOK_OK' /ram/run/boot-hook.ok && "
         "test -s /data/models/smollm2-135m-instruct-q4_0.gguf && "
         "test -s /data/models/persist-test.gguf && "
         "use-model | grep -q 'Active: smollm2-135m-instruct-q4_0.gguf' && "
@@ -750,7 +753,7 @@ with QemuSession(
         "grep -q 'colchix-export-ok' /data/themis-out-*/verify.txt && "
         "test ! -e /ram/out/ephemeral-before-reboot.txt"
     )
-    assert rc == 0, f"Post-reboot persistence / amnesia check failed (rc={rc}): {rb_persist}"
+    assert rc == 0, f"Post-reboot persistence / boot.sh / amnesia check failed (rc={rc}): {rb_persist}"
 
     # Confirm ssh-toggle authenticates over loopback using persisted /data/ssh/authorized_keys
     rc, rb_ssh = run_cmd(
