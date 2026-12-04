@@ -8,7 +8,7 @@ OS / Hostname: **Colchix OS (`colchix_os`)** · Host: **`themis`** · Default co
 ## 1. Download & Verify Checksum (Windows)
 
 1. Open the rolling **`latest`** release:  
-   https://github.com/gabsalvo/ai_os/releases/tag/latest
+   https://github.com/gabsalvo/colchix_os/releases/tag/latest
 2. Download both assets into the same folder (for example, `Downloads`):
    - `skylake-llm-840g3.img.xz` (~146 MiB compressed raw GPT image including the built-in C/C++/Cython/`git` dev suite)
    - `SHA256SUMS.txt`

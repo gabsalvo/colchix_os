@@ -3,7 +3,7 @@
 Bare-minimum monolithic **Linux 6.12 LTS** + Skylake-tuned **`llama.cpp`** local-first LLM appliance engineered specifically for the **HP EliteBook 840 G3** (Intel Core i5-6200U Skylake 2C/4T, 16 GB DDR4, 250 GB SSD, UEFI BIOS `N75 Ver. 01.55`, Secure Boot OFF).
 
 - **Latest Release Image (`skylake-llm-840g3.img.xz` + `SHA256SUMS.txt`):**  
-  https://github.com/gabsalvo/ai_os/releases/tag/latest
+  https://github.com/gabsalvo/colchix_os/releases/tag/latest
 - **Footprint:** **~31 MB idle OS RAM** with live Gigabit Ethernet + DHCP active (~23 MB offline; verified in headless OVMF + QEMU `-cpu Skylake-Client -m 4096`), leaving ~15.6+ GiB DDR4 free for models & KV cache.
 - **Boot Experience:** Direct UEFI `EFI_STUB` boot (no GRUB, no initramfs) → 60 FPS `/dev/fb0` **Colchix Monolith Ignition** splash (~3.80 s, `KD_GRAPHICS`, press any key to skip, 0 MB RAM left behind) → solid-emerald Colchix ASCII console on `themis:/#` with **Italian (`it`)** default console keymap (re-display anytime with `colchix`).
 - **Chat Locally or Over Wi-Fi/LAN:** Run `chat` right on the laptop console for streaming terminal chat, or run `start-llm --lan` to open the built-in browser Chat UI at `http://<themis-ip>:8080` + OpenAI/Anthropic APIs.
