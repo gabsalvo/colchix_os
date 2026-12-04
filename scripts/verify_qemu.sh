@@ -350,13 +350,13 @@ with QemuSession(
     rc, py_ver = run_cmd("python3 --version")
     assert rc == 0, f"python3 --version failed (rc={rc}): {py_ver}"
 
-    # Verify bundled dev toolchain (git, gcc/g++/cmake/samu, cython, tmux/nano/htop/sqlite3)
+    # Verify bundled dev toolchain (git, gcc/g++/cmake/samu, cython, tmux/micro/nano/gpm/htop/sqlite3)
     rc, dev_ver = run_cmd(
         "git --version && gcc --version | head -n1 && g++ --version | head -n1 && "
-        "cmake --version | head -n1 && cython --version && tmux -V && nano --version | head -n1 && "
-        "htop --version | head -n1 && sqlite3 --version"
+        "cmake --version | head -n1 && cython --version && tmux -V && micro --version | head -n1 && "
+        "nano --version | head -n1 && gpm -v && htop --version | head -n1 && sqlite3 --version"
     )
-    assert rc == 0, f"Developer toolchain check failed (rc={rc}): {dev_ver}"
+    assert rc == 0, f"Developer toolchain / micro / gpm check failed (rc={rc}): {dev_ver}"
 
     # Live native C compilation & execution on read-only '/' (using /ram/tmp)
     rc, c_out = run_cmd(
@@ -407,13 +407,17 @@ with QemuSession(
         f"eth0 dhcpcd / resolv.conf check failed (rc={rc}): {net_out}"
     )
 
-    # Verify skylake-tune.sh settings & zero [init] WARNING lines in boot.log
+    # Verify skylake-tune.sh settings, gpm console mouse daemon, EDITOR=micro, boot.sh.example templates, & zero [init] WARNING lines
     rc, tune_out = run_cmd(
         "grep -q '\\[always\\]' /sys/kernel/mm/transparent_hugepage/enabled && "
         "test \"$(cat /proc/sys/vm/overcommit_memory)\" = '1' && "
+        "test \"$EDITOR\" = 'micro' && "
+        "( [ ! -c /dev/input/mice ] || pidof gpm >/dev/null ) && "
+        "test -r /etc/colchix/boot.sh.example && sh -n /etc/colchix/boot.sh.example && "
+        "test -r /data/scripts/boot.sh.example && sh -n /data/scripts/boot.sh.example && "
         "! grep -q '^\\[init\\] WARNING:' /ram/var/log/boot.log"
     )
-    assert rc == 0, f"skylake-tune / boot.log verification failed (rc={rc}): {tune_out}"
+    assert rc == 0, f"skylake-tune / gpm / micro / boot.sh.example / boot.log check failed (rc={rc}): {tune_out}"
 
     # Verify D-Bus + iwd + iw + wpa_supplicant start cleanly on our custom kernel (check_crypto passes & net.connman.iwd registers!)
     rc, iwd_out = run_cmd(

@@ -150,6 +150,8 @@ if ! ensure_wifi_iface; then
     exit 1
 fi
 ip link set "$IFACE" up 2>/dev/null || true
+# Disable Intel iwlwifi power-save so incoming LAN ARP/HTTP packets are never dropped
+iw dev "$IFACE" set power_save off 2>/dev/null || true
 
 case "$1" in
     --status)
@@ -159,6 +161,7 @@ case "$1" in
             iwctl station "$IFACE" show || true
         fi
         ip -4 addr show dev "$IFACE" || true
+        iw dev "$IFACE" get power_save 2>/dev/null || true
         grep '^nameserver' /etc/resolv.conf 2>/dev/null || true
         exit 0
         ;;
@@ -273,6 +276,9 @@ fi
 echo "[wifi-connect] Requesting IPv4 DHCP lease on $IFACE..."
 dhcpcd -x "$IFACE" >/dev/null 2>&1 || true
 dhcpcd -4 -t 25 "$IFACE"
+
+# Re-assert power_save off after association/DHCP so LAN clients can reach start-llm --lan reliably
+iw dev "$IFACE" set power_save off 2>/dev/null || true
 
 if ! grep -q '^nameserver' /ram/etc/resolv.conf 2>/dev/null; then
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /ram/etc/resolv.conf

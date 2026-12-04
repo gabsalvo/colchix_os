@@ -13,9 +13,15 @@ Every time `themis` powers on:
    - Runs `/usr/local/sbin/skylake-tune.sh` (logs to `/ram/var/log/boot.log`): sets CPU governor and HWP EPP to `performance`, THP to `always` (`defer+madvise`), `vm.overcommit_memory=1`, and attempts Intel RAPL `PL1=22W` / `PL2=25W`.
    - Starts `dhcpcd -b -q eth0` in the background if wired Ethernet (`e1000e`) is present (populating `/ram/etc/resolv.conf` via `/etc/dhcpcd.exit-hook`).
    - If an executable `/data/scripts/boot.sh` exists (opt-in), runs it in the background with output logged to `/ram/var/log/boot.log` (for example, to auto-connect Wi-Fi on boot).
-   - Waits for splash cleanup (`KD_TEXT` restore + black screen clear), renders the Colchix ASCII startup banner (`colchix`), and opens interactive root shells on `/dev/tty1` and `/dev/ttyS0` with `/data/bin` prepended to `$PATH`.
+   - Waits for splash cleanup (`KD_TEXT` restore + black screen clear), starts `gpm` on `/dev/input/mice` for console mouse copy/paste, renders the Colchix ASCII startup banner (`colchix`), and opens interactive root shells on `/dev/tty1` and `/dev/ttyS0` with `/data/bin` prepended to `$PATH` and `EDITOR=micro`.
 
-> Change keyboard layout anytime with `set-keymap us` (or `set-keymap --list`), and re-print the Colchix ASCII logo + live system telemetry anytime with `colchix` (or `colchix-info`).
+> Change keyboard layout anytime with `set-keymap us` (or `set-keymap --list`), re-print the Colchix ASCII logo + live system telemetry anytime with `colchix` (or `colchix-info`), and edit files with `micro <file>` (`Ctrl+S` save, `Ctrl+Q` quit).
+
+### Console Mouse Support (`gpm` — Touchpad & USB Mouse)
+`gpm` starts automatically on `/dev/tty1` using `/dev/input/mice` (zero X11/Wayland overhead, ~1 MB RAM) for both the **EliteBook 840 G3 Synaptics touchpad** and any **USB mouse**:
+- **Move cursor:** move touchpad or USB mouse to position the console block cursor.
+- **Copy text:** **left-click & drag** (double-click copies a word; triple-click copies a full line).
+- **Paste text:** **right-click** (or middle-click) to paste at the terminal prompt or inside `micro` / `nano` / `tmux`.
 
 ---
 
@@ -48,25 +54,20 @@ wifi-connect --status
 wifi-connect --disconnect
 ```
 
-*(Because `/var/lib/iwd` lives in `/ram`, Wi-Fi credentials are never written to disk and vanish on power-off.)*
+*(Because `/var/lib/iwd` lives in `/ram`, Wi-Fi credentials are never written to disk and vanish on power-off. `wifi-connect` also automatically disables Intel `iwlwifi` `power_save` so incoming LAN requests to `start-llm --lan` from phones and laptops respond immediately without ARP drops.)*
 
 ### Auto-Connecting Wi-Fi Permanently on Every Boot (Opt-In `/data/scripts/boot.sh`)
-If you prefer `themis` to automatically join your Wi-Fi network on every startup instead of running `wifi-connect` manually, create an executable `/data/scripts/boot.sh` on `/data`. `/sbin/init` automatically runs `/data/scripts/boot.sh` in the background at boot (output goes to `/ram/var/log/boot.log` so it never blocks the splash or console):
+Colchix OS ships a ready-to-edit template at `/etc/colchix/boot.sh.example` (and `/data/scripts/boot.sh.example` on fresh installs). To automatically connect Wi-Fi on every boot—and optionally auto-start `start-llm --lan`—copy the template to `/data/scripts/boot.sh` and fill in your SSID and password with `micro`:
 
 ```sh
 rw-data
-cat > /data/scripts/boot.sh <<'EOF'
-#!/bin/sh
-# Wait briefly for iwlwifi radio (phy0) to finish registering on fast SSD boots
-for _ in 1 2 3 4 5; do
-    [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ] && break
-    sleep 1
-done
-wifi-connect "YourSSID" "YourPassword"
-EOF
+cp /etc/colchix/boot.sh.example /data/scripts/boot.sh
+micro /data/scripts/boot.sh          # replace YourSSID / YourPassword, Ctrl+S save, Ctrl+Q quit
 chmod 0700 /data/scripts/boot.sh
 ro-data
 ```
+
+`/sbin/init` automatically runs `/data/scripts/boot.sh` in the background at boot (output is logged to `/ram/var/log/boot.log` so it never blocks the boot splash or shell).
 
 Verify after reboot with `wifi-connect --status` or `cat /ram/var/log/boot.log`. To go back to offline-by-default amnesia mode anytime:
 ```sh

@@ -1,5 +1,6 @@
 export PATH="/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export HOME="/root"
 export TMPDIR="/tmp"
+export EDITOR="micro"
 export PS1='themis:\w# '
 export LLAMA_ARG_MODEL="/data/models/active.gguf"

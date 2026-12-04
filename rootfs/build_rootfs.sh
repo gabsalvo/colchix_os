@@ -57,6 +57,8 @@ docker run --rm \
             samurai \
             pkgconf \
             nano \
+            micro \
+            gpm \
             tmux \
             htop \
             less \
@@ -116,6 +118,7 @@ docker run --rm \
             /rootfs/etc/hosts \
             /rootfs/etc/hostname \
             /rootfs/etc/dhcpcd.exit-hook \
+            /rootfs/etc/colchix \
             /rootfs/etc/iwd \
             /rootfs/etc/ssh \
             /rootfs/usr/bin/colchix-info \
@@ -132,7 +135,7 @@ docker run --rm \
             /rootfs/usr/bin/set-keymap
 
         # Enforce executable permissions on init, tuning script, and all helper CLIs
-        chmod 0644 /rootfs/etc/dhcpcd.exit-hook
+        chmod 0644 /rootfs/etc/dhcpcd.exit-hook /rootfs/etc/colchix/boot.sh.example
         chmod 0755 \
             /rootfs/sbin/init \
             /rootfs/usr/local/sbin/skylake-tune.sh \
@@ -210,6 +213,8 @@ docker run --rm \
             /usr/bin/cmake \
             /usr/bin/samu \
             /usr/bin/nano \
+            /usr/bin/micro \
+            /usr/sbin/gpm \
             /usr/bin/tmux \
             /usr/bin/htop \
             /usr/bin/sqlite3 \

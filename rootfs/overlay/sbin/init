@@ -158,6 +158,11 @@ if [ -n "$SPLASH_PID" ]; then
     [ -w /dev/tty1 ] && printf '\033[2J\033[H' > /dev/tty1 2>/dev/null || true
 fi
 
+# 6c. Start console mouse daemon (gpm) on /dev/input/mice (touchpad + USB mouse drag-to-copy / click-to-paste on tty1)
+if command -v gpm >/dev/null 2>&1 && [ -c /dev/input/mice ] && [ -c /dev/tty1 ]; then
+    gpm -m /dev/input/mice -t imps2 >>/ram/var/log/boot.log 2>&1 || true
+fi
+
 # 7. Print Colchix ASCII boot banner + live system telemetry to available consoles
 if [ -w /dev/tty1 ]; then
     printf '\033]P20E7A42\033]PA1FA85E' > /dev/tty1 2>/dev/null || true

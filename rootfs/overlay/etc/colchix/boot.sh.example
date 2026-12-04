@@ -1,0 +1,25 @@
+#!/bin/sh
+# Colchix OS — Optional Auto-Boot Script Template
+#
+# To enable automatic Wi-Fi (or other startup commands) on every boot:
+#   rw-data
+#   cp /etc/colchix/boot.sh.example /data/scripts/boot.sh
+#   micro /data/scripts/boot.sh          # edit SSID & password, Ctrl+S to save, Ctrl+Q to quit
+#   chmod 0700 /data/scripts/boot.sh
+#   ro-data
+#
+# Output is logged to /ram/var/log/boot.log (never blocks the boot splash or shell).
+# To disable later and return to offline-by-default amnesia mode:
+#   rw-data && rm -f /data/scripts/boot.sh && ro-data
+
+# Wait briefly for the Intel Wi-Fi radio (phy0) to finish registering on fast SSD boots
+for _ in 1 2 3 4 5; do
+    [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ] && break
+    sleep 1
+done
+
+# Replace with your Wi-Fi network name (SSID) and password:
+wifi-connect "YourSSID" "YourPassword"
+
+# Optional: automatically serve the browser Web UI + OpenAI/Anthropic API on your LAN at boot
+# start-llm --lan >/ram/var/log/llama-server.log 2>&1 &

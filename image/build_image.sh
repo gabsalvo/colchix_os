@@ -97,6 +97,10 @@ DATA_STUB_DIR="$WORK_DIR/data-stub"
 mkdir -p "$DATA_STUB_DIR/models" "$DATA_STUB_DIR/bin" "$DATA_STUB_DIR/scripts" "$DATA_STUB_DIR/ssh"
 cp "$STARTER_MODEL_PATH" "$DATA_STUB_DIR/models/$STARTER_MODEL_NAME"
 ln -snf "$STARTER_MODEL_NAME" "$DATA_STUB_DIR/models/active.gguf"
+if [[ -r "$REPO_ROOT/rootfs/overlay/etc/colchix/boot.sh.example" ]]; then
+    cp "$REPO_ROOT/rootfs/overlay/etc/colchix/boot.sh.example" "$DATA_STUB_DIR/scripts/boot.sh.example"
+    chmod 0644 "$DATA_STUB_DIR/scripts/boot.sh.example"
+fi
 cat > "$DATA_STUB_DIR/README.txt" <<'EOF'
 COLCHIX OS (colchix_os / host: themis) — USER_DATA Partition (/data)
 

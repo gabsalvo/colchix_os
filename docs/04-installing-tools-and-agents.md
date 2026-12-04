@@ -2,7 +2,7 @@
 
 Colchix OS keeps `/` (`ROOT_RO`) permanently read-only and immutable (so `apk` is intentionally omitted from runtime), and ships with a complete native developer toolchain pre-installed:
 
-- **Version control & editors:** `git`, `nano`, `tmux`, `htop`, `less`, `diffutils`, `patch`
+- **Version control, editors & console mouse:** `git`, `micro` (default `$EDITOR`: `Ctrl+S` save, `Ctrl+Q` quit, `Ctrl+C`/`Ctrl+V`, `Ctrl+F` find, `Ctrl+Z` undo), `nano`, `gpm` (touchpad/USB mouse copy & paste on `tty1`), `tmux`, `htop`, `less`, `diffutils`, `patch`
 - **C / C++ compiler toolchain:** `gcc`, `g++`, `make`, `binutils`, `musl-dev`, `linux-headers`, `cmake`, `samu` (`samurai`), `pkgconf`, `strace`
 - **Python & native compiler:** `python3`, `pip`, `python3-dev`, `cython` (compiles `.py`/`.pyx` → C → native Skylake binaries)
 - **Archives, sync & data:** `tar`, `gzip`, `xz`, `unzip`, `zip`, `rsync`, `sqlite3`, `curl`, `jq`, `openssl`, `file`
