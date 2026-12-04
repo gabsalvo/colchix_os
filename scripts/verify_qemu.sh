@@ -407,12 +407,12 @@ with QemuSession(
         f"eth0 dhcpcd / resolv.conf check failed (rc={rc}): {net_out}"
     )
 
-    # Verify skylake-tune.sh settings, gpm console mouse daemon, EDITOR=micro, boot.sh.example templates, & zero [init] WARNING lines
+    # Verify skylake-tune.sh settings, /dev/input/mice + live gpm console mouse daemon, EDITOR=micro, boot.sh.example templates, & zero [init] WARNING lines
     rc, tune_out = run_cmd(
         "grep -q '\\[always\\]' /sys/kernel/mm/transparent_hugepage/enabled && "
         "test \"$(cat /proc/sys/vm/overcommit_memory)\" = '1' && "
         "test \"$EDITOR\" = 'micro' && "
-        "( [ ! -c /dev/input/mice ] || pidof gpm >/dev/null ) && "
+        "test -c /dev/input/mice && test -S /dev/gpmctl && pidof gpm >/dev/null && "
         "test -r /etc/colchix/boot.sh.example && sh -n /etc/colchix/boot.sh.example && "
         "test -r /data/scripts/boot.sh.example && sh -n /data/scripts/boot.sh.example && "
         "! grep -q '^\\[init\\] WARNING:' /ram/var/log/boot.log"
@@ -745,10 +745,11 @@ with QemuSession(
     )
     assert rc == 0, f"Post-reboot /data read-only check failed (rc={rc}): {rb_ro}"
 
-    # Confirm all /data files survived reboot + /data/bin executable works on $PATH + /data/scripts/boot.sh ran + /ram amnesia held
+    # Confirm all /data files survived reboot + /data/bin executable works on $PATH + /data/scripts/boot.sh ran + gpm active + /ram amnesia held
     rc, rb_persist = run_cmd(
         "for _ in 1 2 3 4 5; do [ -f /ram/run/boot-hook.ok ] && break; sleep 0.5; done; "
         "grep -qx 'BOOT_HOOK_OK' /ram/run/boot-hook.ok && "
+        "test -c /dev/input/mice && test -S /dev/gpmctl && pidof gpm >/dev/null && "
         "test -s /data/models/smollm2-135m-instruct-q4_0.gguf && "
         "test -s /data/models/persist-test.gguf && "
         "use-model | grep -q 'Active: smollm2-135m-instruct-q4_0.gguf' && "
