@@ -32,7 +32,10 @@ MEM_USED_KB="$(( MEM_TOTAL_KB - MEM_FREE_KB - MEM_BUF_KB - MEM_CACHED_KB - MEM_S
 MEM_USED_MB="$(( MEM_USED_KB / 1024 ))"
 MEM_TOTAL_MB="$(( MEM_TOTAL_KB / 1024 ))"
 
-DATA_INFO="$(df -Ph /data 2>/dev/null | awk 'END {print $3 "/" $2 " (" $4 " free)"}' || echo 'unmounted')"
+DATA_INFO="unmounted"
+if mountpoint -q /data 2>/dev/null; then
+    DATA_INFO="$(df -Ph /data 2>/dev/null | awk 'END {print $3 "/" $2 " (" $4 " free)"}' || echo 'unmounted')"
+fi
 ACTIVE_MODEL="none"
 if [ -L /data/models/active.gguf ]; then
     ACTIVE_MODEL="$(readlink /data/models/active.gguf 2>/dev/null || echo none)"
