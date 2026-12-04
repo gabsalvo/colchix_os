@@ -18,7 +18,8 @@ esac
 TTY_CUR="$(tty 2>/dev/null || true)"
 case "$TTY_CUR" in
     /dev/tty[0-9]*)
-        printf '\033]P2096B4F\033]PA2EE5A5' 2>/dev/null || true
+        # Deeper greens for the EliteBook's low-gamut panel: color 2 = #0E7A42, color 10 = #1FA85E
+        printf '\033]P20E7A42\033]PA1FA85E' 2>/dev/null || true
         ;;
 esac
 
@@ -53,34 +54,37 @@ HOST_NOW="$(hostname 2>/dev/null || echo themis)"
 KERN_NOW="$(uname -r)"
 
 BG="$(printf '\033[42m')"
-B_X="$(printf '\033[1;37;42m')"
-B_M="$(printf '\033[1;32;42m')"
-C_EM="$(printf '\033[1;32m')"
-C_GRN="$(printf '\033[0;32m')"
-C_WHT="$(printf '\033[1;37m')"
-C_GRY="$(printf '\033[1;30m')"
+X_W="$(printf '\033[1;37;42m')"
+X_B="$(printf '\033[0;37;42m')"
+C_HEAD="$(printf '\033[1;32m')"
+C_LBL="$(printf '\033[0;32m')"
+C_VAL="$(printf '\033[1;37m')"
+C_DIM="$(printf '\033[0;37m')"
 R="$(printf '\033[0m')"
 
-cat <<EOF
+# Colchix mark: white X and bar on a deep-green square (15 x 7 cells)
+BS='\'
+M1="${BG}               ${R}"
+M2="${BG}   ${X_W}${BS}${BG}       ${X_W}/${BG}   ${R}"
+M3="${BG}     ${X_W}${BS}${BG}   ${X_W}/${BG}     ${R}"
+M4="${BG}   ${X_B}----${X_W}X${X_B}----${BG}   ${R}"
+M5="${BG}     ${X_W}/${BG}   ${X_W}${BS}${BG}     ${R}"
+M6="${BG}   ${X_W}/${BG}       ${X_W}${BS}${BG}   ${R}"
+M7="$M1"
 
-    ${BG}                 ${R}      ${C_WHT}  _____  ____  _      _____ _   _ _____ __   __${R}
-   ${BG}                   ${R}     ${C_WHT} / ____|/ __ \\| |    / ____| | | |_   _|\\ \\ / /${R}
-  ${BG}    ${B_X}\\\\${BG}         ${B_X}//${BG}    ${R}    ${C_WHT}| |    | |  | | |   | |    | |_| | | |   \\ V / ${R}
-  ${BG}      ${B_X}\\\\${BG}     ${B_X}//${BG}      ${R}    ${C_WHT}| |    | |  | | |   | |    |  _  | | |    > <  ${R}
-  ${BG}        ${B_X}\\\\${BG} ${B_X}//${BG}        ${R}    ${C_EM}| |____| |__| | |___| |____| | | |_| |_  / . \\ ${R}
-  ${BG}    ${B_M}-----${B_X} X ${B_M}-----${BG}    ${R}    ${C_EM} \\_____|\\____/|______\\_____|_| |_|_____|/_/ \\_\\${R}
-  ${BG}        ${B_X}//${BG} ${B_X}\\\\${BG}        ${R}
-  ${BG}      ${B_X}//${BG}     ${B_X}\\\\${BG}      ${R}     ${C_EM}"Where no question can't go unanswered"${R}
-  ${BG}    ${B_X}//${BG}         ${B_X}\\\\${BG}    ${R}    ${C_GRN}-----------------------------------------------${R}
-   ${BG}                   ${R}     ${C_WHT}OS${R}     : Colchix OS (colchix_os)  ${C_GRY}|${R} ${C_WHT}Host${R}: ${C_EM}${HOST_NOW}${R}  ${C_GRY}|${R} ${C_WHT}Key${R}: ${KEYMAP_NOW}
-    ${BG}                 ${R}      ${C_WHT}Kernel${R} : ${KERN_NOW}  ${C_GRY}|${R} ${C_WHT}RAM${R}: ${MEM_USED_MB}/${MEM_TOTAL_MB} MB  ${C_GRY}|${R} ${C_WHT}Net${R}: ${IP_NOW}
-                           ${C_WHT}Data${R}   : ${DATA_INFO}  ${C_GRY}|${R} ${C_WHT}Model${R}: ${ACTIVE_MODEL}
+kv() { printf '%s%-7s%s %s%-18s%s' "$C_LBL" "$1" "$R" "$C_VAL" "$2" "$R"; }
 
-${C_GRN}  ===========================================================================${R}
-  ${C_WHT}Appliance${R} : colchix | chat | start-llm | fetch-model | use-model | wifi-connect
-  ${C_WHT}Storage${R}   : rw-data / ro-data (/ & /data: RO, /ram: 384M) | export-ram
-  ${C_WHT}System${R}    : flash-to-ssd | ssh-toggle <on|off> | set-keymap | colchix-splash
-  ${C_WHT}Dev Suite${R} : git | gcc / g++ / make / cmake / samu | python3 / pip / cython
-              tmux | nano | htop | rsync | sqlite3 | curl | jq | openssl
-${C_GRN}  ===========================================================================${R}
-EOF
+printf '\n'
+printf '  %s    %sCOLCHIX OS%s\n' "$M1" "$C_HEAD" "$R"
+printf '  %s    %s"Where no question can'"'"'t go unanswered"%s\n' "$M2" "$C_DIM" "$R"
+printf '  %s\n' "$M3"
+printf '  %s    %s %s\n' "$M4" "$(kv host "$HOST_NOW")" "$(kv kernel "$KERN_NOW")"
+printf '  %s    %s %s\n' "$M5" "$(kv ram "${MEM_USED_MB}/${MEM_TOTAL_MB} MB")" "$(kv net "$IP_NOW")"
+printf '  %s    %s %s\n' "$M6" "$(kv data "$DATA_INFO")" "$(kv model "$ACTIVE_MODEL")"
+printf '  %s    %s\n' "$M7" "$(kv keymap "$KEYMAP_NOW")"
+printf '\n'
+printf '  %sllm%s     chat  start-llm  fetch-model  use-model\n' "$C_LBL" "$C_DIM"
+printf '  %snet%s     wifi-connect  ssh-toggle\n' "$C_LBL" "$C_DIM"
+printf '  %sdisk%s    rw-data  ro-data  export-ram  flash-to-ssd\n' "$C_LBL" "$C_DIM"
+printf '  %ssystem%s  set-keymap  colchix%s\n' "$C_LBL" "$C_DIM" "$R"
+printf '\n'

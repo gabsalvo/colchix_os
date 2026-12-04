@@ -13,7 +13,7 @@ FORCE_KERNEL_REBUILD="${FORCE_KERNEL_REBUILD:-0}"
 
 mkdir -p "$CACHE_DIR" "$OUT_DIR"
 
-if [[ "$FORCE_KERNEL_REBUILD" != "1" && -s "$OUT_DIR/bzImage" ]]; then
+if [[ "$FORCE_KERNEL_REBUILD" != "1" && -s "$OUT_DIR/bzImage" && -s "$OUT_DIR/bzImage-ssd" ]]; then
     echo "[kernel] Cached bzImage found at $OUT_DIR/bzImage ($(du -h "$OUT_DIR/bzImage" | cut -f1)). Skipping build."
     exit 0
 fi
@@ -508,6 +508,26 @@ cp .config "$OUT_DIR/kernel.config"
 echo "$KERNEL_VERSION" > "$OUT_DIR/kernel.version"
 
 echo "[kernel] Built $OUT_DIR/bzImage ($(du -h "$OUT_DIR/bzImage" | cut -f1))"
+
+# Second kernel for internal-SSD installs: identical except root=PARTUUID=...602.
+# flash-to-ssd gives the SSD its own partition IDs (...600-603) and installs this kernel,
+# so a Colchix USB stick (...502) and an SSD install can never be mistaken for each other.
+SSD_CMDLINE_STR="${CMDLINE_STR/555555555502/555555555602}"
+if [[ "$SSD_CMDLINE_STR" == "$CMDLINE_STR" ]]; then
+    echo "[kernel] ERROR: Could not derive SSD cmdline from: $CMDLINE_STR" >&2
+    exit 1
+fi
+$CFG --set-str CMDLINE "$SSD_CMDLINE_STR"
+make olddefconfig
+if ! grep -qF "CONFIG_CMDLINE=\"$SSD_CMDLINE_STR\"" .config; then
+    echo "[kernel] ERROR: SSD CONFIG_CMDLINE did not take effect!" >&2
+    grep '^CONFIG_CMDLINE=' .config >&2 || true
+    exit 1
+fi
+echo "[kernel] Rebuilding SSD kernel variant (only cmdline-dependent objects recompile)..."
+make -j"$NPROC" KCFLAGS="-O2 -march=skylake -mtune=skylake -mno-avx512f -pipe" bzImage
+cp arch/x86/boot/bzImage "$OUT_DIR/bzImage-ssd"
+echo "[kernel] Built $OUT_DIR/bzImage-ssd ($(du -h "$OUT_DIR/bzImage-ssd" | cut -f1))"
 
 # Prune kernel build intermediates immediately to conserve runner SSD space
 cd "$REPO_ROOT"

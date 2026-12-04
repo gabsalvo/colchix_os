@@ -156,7 +156,7 @@ Because the kernel and `llama.cpp` stay cached in GitHub Actions, adding Alpine 
    git commit -m "Add ripgrep and gcompat to Alpine rootfs"
    git push origin main
    ```
-3. Download the updated `skylake-llm-840g3.img.xz` from the rolling `latest` GitHub Release.
+3. Download the updated `colchix_os.img.xz` from the rolling `latest` GitHub Release.
 
 ### Option B — Extract a Single Self-Contained Alpine Package Directly onto `/data/bin` (No Rebuild)
 Every Alpine `.apk` package in the `v3.23` repository is a standard `.tar.gz` archive. For small self-contained musl binaries (no extra shared libraries beyond `musl`/`libstdc++`/`libgcc`), you can pull and extract them directly on `themis`:

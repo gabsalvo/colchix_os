@@ -33,7 +33,11 @@ if [ -z "$USB_DEV" ]; then
         ROOT_DISK="$(basename "$(dirname "$(readlink -f "/sys/dev/block/$ROOT_DEVNUM")")")"
     fi
     if [ -z "$ROOT_DISK" ]; then
-        ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+        case "$(cat /proc/cmdline 2>/dev/null)" in
+            *555555555602*) ROOT_UUID="11111111-2222-3333-4444-555555555602" ;;
+            *)              ROOT_UUID="11111111-2222-3333-4444-555555555502" ;;
+        esac
+        ROOT_PART="$(blkid -t "PARTUUID=$ROOT_UUID" -o device 2>/dev/null | head -n1 || true)"
         if [ -n "$ROOT_PART" ]; then
             ROOT_DISK="$(lsblk -no PKNAME "$ROOT_PART" 2>/dev/null | head -n1 || true)"
         fi

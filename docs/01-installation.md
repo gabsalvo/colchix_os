@@ -10,13 +10,13 @@ OS / Hostname: **Colchix OS (`colchix_os`)** · Host: **`themis`** · Default co
 1. Open the rolling **`latest`** release:  
    https://github.com/gabsalvo/colchix_os/releases/tag/latest
 2. Download both assets into the same folder (for example, `Downloads`):
-   - `skylake-llm-840g3.img.xz` (~146 MiB compressed raw GPT image including the built-in C/C++/Cython/`git` dev suite)
+   - `colchix_os.img.xz` (~146 MiB compressed raw GPT image including the built-in C/C++/Cython/`git` dev suite)
    - `SHA256SUMS.txt`
 3. Verify the SHA-256 checksum in PowerShell:
 
 ```powershell
 cd $HOME\Downloads
-(Get-FileHash .\skylake-llm-840g3.img.xz -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash .\colchix_os.img.xz -Algorithm SHA256).Hash.ToLower()
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -30,7 +30,7 @@ Confirm both 64-character hex hashes match identically before flashing.
 2. Open **[Rufus](https://rufus.ie/)**.
 3. Configure:
    - **Device:** Select your USB flash drive.
-   - **Boot selection:** Click **SELECT** and pick `skylake-llm-840g3.img.xz` directly (Rufus decompresses `.img.xz` on the fly — no need to unzip first).
+   - **Boot selection:** Click **SELECT** and pick `colchix_os.img.xz` directly (Rufus decompresses `.img.xz` on the fly — no need to unzip first).
 4. Click **START** and confirm writing the raw GPT disk image (**DD Image** mode).
 
 ---
@@ -55,7 +55,7 @@ Save and exit (`F10` → **Yes**).
 
 1. Insert the flashed USB drive, power on, and tap **`F9`** (*Boot Device Options*).
 2. Select your **UEFI USB** drive.
-3. The **Colchix Monolith Ignition** 60 FPS splash plays (~3.80 s, press any key to skip) and drops you into the `themis:/#` console with the **Italian (`it`)** keyboard layout active. *(Run `set-keymap us` if using a US keyboard.)*
+3. The **Colchix** 60 FPS boot splash plays (~3.80 s, press any key to skip) and drops you into the `themis:/#` console with the **Italian (`it`)** keyboard layout active. *(Run `set-keymap us` if using a US keyboard.)*
 4. Identify the internal 250 GB SSD:
 
 ```sh
@@ -78,6 +78,14 @@ What `flash-to-ssd` does automatically:
 - Refuses to overwrite the active boot disk.
 - Prompts you to type **`YES`** to confirm erasing the target SSD.
 - Clones the 3 GPT partitions (`ESP`, `ROOT_RO`, `USER_DATA`), relocates the backup GPT header to the end of the SSD, expands Partition 3 with `sfdisk -N 3`, and resizes ext4 with `e2fsck -fy` + `resize2fs`.
+- Gives the SSD its own partition IDs (`...601`–`...603`) and installs the matching SSD kernel (`root=PARTUUID=...602`, from `\EFI\COLCHIX\BOOTX64-SSD.EFI`), so a Colchix USB stick and the SSD install never get mixed up.
+
+> **Re-flashing an SSD installed with an older image:** older installs used the same partition IDs as the USB stick, so booting the USB actually starts the old system from the SSD and `flash-to-ssd` refuses ("Target is the active boot disk"). Run this once, reboot from the USB, then run `flash-to-ssd` again (the old SSD install stops booting until it is re-flashed):
+>
+> ```sh
+> sfdisk --force --no-reread --part-uuid /dev/sda 2 $(cat /proc/sys/kernel/random/uuid)
+> reboot -f
+> ```
 
 6. Power off, **unplug the USB drive**, and turn the laptop back on:
 
@@ -85,16 +93,16 @@ What `flash-to-ssd` does automatically:
 poweroff -f
 ```
 
-> **Important:** Always remove the USB stick before booting from the internal SSD. Both disks share identical fixed GPT PARTUUIDs (`11111111-2222-3333-4444-555555555502` / `...03`) so the monolithic kernel mounts `ROOT_RO` and `USER_DATA` deterministically.
+> The USB stick (`...502` / `...503`) and the SSD install (`...602` / `...603`) use different fixed partition IDs, and each has a kernel that looks for its own, so each boots its own system even when both are present.
 
 ---
 
 ## 5. Partition Layout Reference
 
-| # | Label | Size (USB → SSD) | Filesystem | Fixed PARTUUID | Mount |
+| # | Label | Size (USB → SSD) | Filesystem | Fixed PARTUUID (USB / SSD) | Mount |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `ESP` | 128 MiB | FAT32 | `11111111-2222-3333-4444-555555555501` | UEFI boot (`\EFI\BOOT\BOOTX64.EFI`) |
-| 2 | `ROOT_RO` | 1.0 GiB | ext4 (`^has_journal`) | `11111111-2222-3333-4444-555555555502` | `/` (`ro,noatime`) |
-| 3 | `USER_DATA` | 128 MiB → ~248 GiB | ext4 | `11111111-2222-3333-4444-555555555503` | `/data` (`ro,noatime`) |
+| 1 | `ESP` | 128 MiB | FAT32 | `11111111-2222-3333-4444-555555555501` / `...601` | UEFI boot (`\EFI\BOOT\BOOTX64.EFI`) |
+| 2 | `ROOT_RO` | 1.0 GiB | ext4 (`^has_journal`) | `11111111-2222-3333-4444-555555555502` / `...602` | `/` (`ro,noatime`) |
+| 3 | `USER_DATA` | 128 MiB → ~248 GiB | ext4 | `11111111-2222-3333-4444-555555555503` / `...603` | `/data` (`ro,noatime`) |
 
 Next: [02 — Daily Boot, Networking & Local/LAN API](02-startup-and-networking.md)

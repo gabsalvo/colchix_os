@@ -73,6 +73,10 @@ fi
 
 # 3. Mount USER_DATA partition (Part 3) read-only at /data — prefer same physical disk as '/'
 DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
+# Internal-SSD installs (flash-to-ssd) use their own IDs: root ...602, data ...603
+case "$(cat /proc/cmdline 2>/dev/null)" in
+    *555555555602*) DATA_PARTUUID="11111111-2222-3333-4444-555555555603" ;;
+esac
 DATA_DEV=""
 ROOT_DEVNUM="$(mountpoint -d / 2>/dev/null || true)"
 if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
@@ -124,7 +128,7 @@ fi
 
 # 7. Print Colchix ASCII boot banner + live system telemetry to available consoles
 if [ -w /dev/tty1 ]; then
-    printf '\033]P2096B4F\033]PA2EE5A5' > /dev/tty1 2>/dev/null || true
+    printf '\033]P20E7A42\033]PA1FA85E' > /dev/tty1 2>/dev/null || true
 fi
 if [ -x /usr/bin/colchix-info ]; then
     BANNER="$(/usr/bin/colchix-info 2>/dev/null || true)"

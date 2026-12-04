@@ -183,12 +183,12 @@ jobs:
 
       - name: Verify image in headless QEMU (OVMF + Skylake-Client)
         run: |
-          bash scripts/verify_qemu.sh dist/skylake-llm-840g3.img
+          bash scripts/verify_qemu.sh dist/colchix_os.img
 
       - name: Compress disk image (xz -T0 -6) and generate SHA256SUMS.txt
         run: |
-          xz -T0 -6 -v dist/skylake-llm-840g3.img
-          (cd dist && sha256sum skylake-llm-840g3.img.xz > SHA256SUMS.txt)
+          xz -T0 -6 -v dist/colchix_os.img
+          (cd dist && sha256sum colchix_os.img.xz > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
 
@@ -199,7 +199,7 @@ jobs:
           LLAMA_SHORT: ${{ steps.versions.outputs.llama_short }}
           ALPINE_VERSION: ${{ steps.versions.outputs.alpine_version }}
         run: |
-          IMG_SIZE="$(du -h dist/skylake-llm-840g3.img.xz | cut -f1)"
+          IMG_SIZE="$(du -h dist/colchix_os.img.xz | cut -f1)"
           SHA256_VAL="$(awk '{print $1}' dist/SHA256SUMS.txt)"
 
           cat > /tmp/release_notes.md <<EOF
@@ -208,17 +208,17 @@ jobs:
           Bare-minimum monolithic Linux 6.12 LTS + Skylake-tuned \`llama.cpp\` local-first LLM appliance for the **HP EliteBook 840 G3** (Intel Core i5-6200U Skylake 2C/4T, 16 GB DDR4, 250 GB SSD, UEFI BIOS \`N75 Ver. 01.55\`, Secure Boot OFF).
 
           ### Build Manifest
-          - **OS / Hostname:** \`colchix_os\` / \`themis\` (60 FPS **Colchix AI — Neural Convergence** \`/dev/fb0\` boot splash)
+          - **OS / Hostname:** \`colchix_os\` / \`themis\` (60 FPS \`/dev/fb0\` boot splash)
           - **Linux Kernel:** \`${KERNEL_VERSION}\` (monolithic \`CONFIG_MODULES=n\`, \`CONFIG_EFI_STUB=y\`, built-in Skylake DMC + \`iwlwifi\` 8000C/7265D + \`regulatory.db\`, mitigations off, \`CONFIG_POWERCAP\` + \`CONFIG_INTEL_RAPL\`, \`i915.enable_dc=2\`, no \`i915.enable_psr\`)
           - **llama.cpp:** \`${LLAMA_SHORT}\` (\`-march=skylake -mavx2 -mfma -mf16c -mno-avx512f -flto=auto\`, Alpine ${ALPINE_VERSION}/musl, verified 0 AVX-512 instructions)
           - **Userland:** Alpine Linux \`${ALPINE_VERSION}\` (musl + BusyBox custom \`/sbin/init\`, Python 3 + \`pip\`, \`file\`, 384 MB \`/ram\` tmpfs, read-only \`/\` and \`/data\`)
           - **Verification:** Passed automated headless OVMF + \`qemu-system-x86_64 -cpu Skylake-Client -m 4096\` verification suite (idle RAM < 95 MB, zero SIGILL)
-          - **Compressed Asset:** \`skylake-llm-840g3.img.xz\` (${IMG_SIZE})
+          - **Compressed Asset:** \`colchix_os.img.xz\` (${IMG_SIZE})
           - **SHA-256:** \`${SHA256_VAL}\`
           - **Source Commit:** \`${GITHUB_SHA}\`
 
           ### Quick Start
-          1. Flash \`skylake-llm-840g3.img.xz\` to a USB drive with Rufus (DD mode).
+          1. Flash \`colchix_os.img.xz\` to a USB drive with Rufus (DD mode).
           2. Boot HP EliteBook 840 G3 with **Secure Boot OFF** (UEFI Native).
           3. Optionally install permanently to the internal SSD: \`flash-to-ssd /dev/sda\` (or \`/dev/nvme0n1\`).
           4. Connect network (\`eth0\` auto-DHCP or \`wifi-connect <SSID> <PASS>\`), fetch a preset GGUF model (\`fetch-model --preset flint40b\`), and run \`start-llm\`.
@@ -228,14 +228,14 @@ jobs:
             echo "[release] Updating existing rolling 'latest' release..."
             git tag -f latest "$GITHUB_SHA"
             git push -f origin latest
-            gh release upload latest dist/skylake-llm-840g3.img.xz dist/SHA256SUMS.txt --clobber
+            gh release upload latest dist/colchix_os.img.xz dist/SHA256SUMS.txt --clobber
             gh release edit latest \
               --title "COLCHIX OS / themis (latest)" \
               --notes-file /tmp/release_notes.md
           else
             echo "[release] Creating rolling 'latest' release..."
             gh release create latest \
-              dist/skylake-llm-840g3.img.xz \
+              dist/colchix_os.img.xz \
               dist/SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
               --title "COLCHIX OS / themis (latest)" \

@@ -5,10 +5,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BZIMAGE="${BZIMAGE:-$REPO_ROOT/build/kernel/bzImage}"
+BZIMAGE_SSD="${BZIMAGE_SSD:-$REPO_ROOT/build/kernel/bzImage-ssd}"
 ROOTFS_DIR="${ROOTFS_DIR:-$REPO_ROOT/build/rootfs}"
 WORK_DIR="${WORK_DIR:-$REPO_ROOT/build/work-image}"
 DIST_DIR="${DIST_DIR:-$REPO_ROOT/dist}"
-OUT_IMG="${OUT_IMG:-$DIST_DIR/skylake-llm-840g3.img}"
+OUT_IMG="${OUT_IMG:-$DIST_DIR/colchix_os.img}"
 
 # Fixed GPT PARTUUIDs matching built-in kernel cmdline and /sbin/init
 DISK_GUID="11111111-2222-3333-4444-555555555500"
@@ -33,6 +34,10 @@ if [[ ! -s "$BZIMAGE" ]]; then
     echo "[image] ERROR: Kernel bzImage not found at $BZIMAGE!" >&2
     exit 1
 fi
+if [[ ! -s "$BZIMAGE_SSD" ]]; then
+    echo "[image] ERROR: SSD kernel variant not found at $BZIMAGE_SSD!" >&2
+    exit 1
+fi
 if [[ ! -d "$ROOTFS_DIR" || ! -x "$ROOTFS_DIR/sbin/init" ]]; then
     echo "[image] ERROR: Valid rootfs not found at $ROOTFS_DIR!" >&2
     exit 1
@@ -46,10 +51,13 @@ echo "[image] Creating Part 1 (ESP, ${ESP_SIZE_MIB} MiB FAT32)..."
 ESP_IMG="$WORK_DIR/esp.img"
 truncate -s "${ESP_SIZE_MIB}M" "$ESP_IMG"
 mkfs.vfat -F 32 -n "ESP" "$ESP_IMG" >/dev/null
-mmd -i "$ESP_IMG" ::/EFI ::/EFI/BOOT
+mmd -i "$ESP_IMG" ::/EFI ::/EFI/BOOT ::/EFI/COLCHIX
 mcopy -i "$ESP_IMG" "$BZIMAGE" ::/EFI/BOOT/BOOTX64.EFI
+# Kernel with root=PARTUUID=...602; flash-to-ssd copies it over BOOTX64.EFI on the SSD
+mcopy -i "$ESP_IMG" "$BZIMAGE_SSD" ::/EFI/COLCHIX/BOOTX64-SSD.EFI
 echo "[image] ESP contents:"
 mdir -i "$ESP_IMG" ::/EFI/BOOT
+mdir -i "$ESP_IMG" ::/EFI/COLCHIX
 
 # 2. Build Part 2 (ROOT_RO, 1024 MiB ext4 without journal) directly from ROOTFS_DIR
 echo "[image] Creating Part 2 (ROOT_RO, ${ROOT_SIZE_MIB} MiB ext4 -O ^has_journal)..."

@@ -77,7 +77,11 @@ if [ -n "$ROOT_DEVNUM" ] && [ -e "/sys/dev/block/$ROOT_DEVNUM" ]; then
 fi
 
 if [ -z "$SRC_DISK" ] || [ ! -b "$SRC_DISK" ]; then
-    ROOT_PART="$(blkid -t PARTUUID=11111111-2222-3333-4444-555555555502 -o device 2>/dev/null | head -n1 || true)"
+    case "$(cat /proc/cmdline 2>/dev/null)" in
+        *555555555602*) ROOT_UUID="11111111-2222-3333-4444-555555555602" ;;
+        *)              ROOT_UUID="11111111-2222-3333-4444-555555555502" ;;
+    esac
+    ROOT_PART="$(blkid -t "PARTUUID=$ROOT_UUID" -o device 2>/dev/null | head -n1 || true)"
     if [ -z "$ROOT_PART" ]; then
         echo "[flash-to-ssd] ERROR: Unable to locate active ROOT_RO boot partition." >&2
         exit 1
@@ -95,6 +99,14 @@ TARGET_REAL="$(readlink -f "$TARGET")"
 SRC_REAL="$(readlink -f "$SRC_DISK")"
 if [ "$TARGET_REAL" = "$SRC_REAL" ]; then
     echo "[flash-to-ssd] ERROR: Target ($TARGET_REAL) is the active boot disk! Refusing to overwrite self." >&2
+    if [ "$(cat "/sys/block/$(basename "$TARGET_REAL")/removable" 2>/dev/null || echo 1)" = "0" ]; then
+        echo "" >&2
+        echo "  If you booted from the USB stick, $TARGET_REAL holds an older Colchix install with the same" >&2
+        echo "  partition IDs, so Linux started the system from $TARGET_REAL instead of the USB. One-time fix:" >&2
+        echo "    sfdisk --force --no-reread --part-uuid $TARGET_REAL 2 \$(cat /proc/sys/kernel/random/uuid)" >&2
+        echo "    reboot -f      # boot from the USB again, then re-run: flash-to-ssd $TARGET_REAL" >&2
+        echo "  (This makes the old install on $TARGET_REAL unbootable until it is re-flashed.)" >&2
+    fi
     exit 1
 fi
 
@@ -156,9 +168,36 @@ blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev
 sleep 2
 
 case "$TARGET_REAL" in
-    *[0-9]) TARGET_P3="${TARGET_REAL}p3" ;;
-    *)      TARGET_P3="${TARGET_REAL}3" ;;
+    *[0-9]) TARGET_P1="${TARGET_REAL}p1"; TARGET_P3="${TARGET_REAL}p3" ;;
+    *)      TARGET_P1="${TARGET_REAL}1";  TARGET_P3="${TARGET_REAL}3" ;;
 esac
+
+# 5. Give the SSD its own partition IDs (...600-603) and install the matching kernel
+#    (root=PARTUUID=...602), so booting a Colchix USB stick never picks up the SSD's system partition.
+echo "[flash-to-ssd] Installing SSD kernel on $TARGET_P1 ..."
+if [ ! -b "$TARGET_P1" ]; then
+    echo "[flash-to-ssd] ERROR: ESP partition node $TARGET_P1 did not appear!" >&2
+    exit 1
+fi
+ESP_MNT="/ram/mnt/ssd-esp"
+mkdir -p "$ESP_MNT"
+mount -t vfat "$TARGET_P1" "$ESP_MNT"
+if [ ! -s "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" ]; then
+    umount "$ESP_MNT" 2>/dev/null || true
+    echo "[flash-to-ssd] ERROR: EFI/COLCHIX/BOOTX64-SSD.EFI missing on the boot medium (image too old?)." >&2
+    exit 1
+fi
+cp "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" "$ESP_MNT/EFI/BOOT/BOOTX64.EFI"
+sync
+umount "$ESP_MNT"
+
+echo "[flash-to-ssd] Assigning SSD partition IDs ..."
+sfdisk --force --no-reread --disk-id "$TARGET_REAL" 11111111-2222-3333-4444-555555555600 >/dev/null
+sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 1 11111111-2222-3333-4444-555555555601 >/dev/null
+sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 2 11111111-2222-3333-4444-555555555602 >/dev/null
+sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 3 11111111-2222-3333-4444-555555555603 >/dev/null
+blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev/null || true
+sleep 2
 
 if [ ! -b "$TARGET_P3" ]; then
     echo "[flash-to-ssd] ERROR: Expanded partition node $TARGET_P3 did not appear!" >&2

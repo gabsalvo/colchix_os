@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMG="${1:-$REPO_ROOT/dist/skylake-llm-840g3.img}"
+IMG="${1:-$REPO_ROOT/dist/colchix_os.img}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-240}"
 CMD_TIMEOUT="${CMD_TIMEOUT:-60}"
 
@@ -407,6 +407,17 @@ try:
     rc, flash_out = run_cmd("printf 'YES\\n' | flash-to-ssd --force-hardware /dev/sdb", timeout=180)
     assert rc == 0, f"flash-to-ssd failed (rc={rc}): {flash_out}"
     assert "SUCCESS!" in flash_out, f"flash-to-ssd missing SUCCESS marker: {flash_out}"
+
+    # SSD install must get its own partition IDs + the root=...602 kernel so it never clashes with the USB stick
+    rc, ids_out = run_cmd(
+        "blkid -s PARTUUID -o value /dev/sdb2 && blkid -s PARTUUID -o value /dev/sdb3 && "
+        "mkdir -p /ram/mnt/verify-esp && mount -t vfat -o ro /dev/sdb1 /ram/mnt/verify-esp && "
+        "cmp /ram/mnt/verify-esp/EFI/BOOT/BOOTX64.EFI /ram/mnt/verify-esp/EFI/COLCHIX/BOOTX64-SSD.EFI && "
+        "echo SSD_KERNEL_OK; umount /ram/mnt/verify-esp"
+    )
+    assert "11111111-2222-3333-4444-555555555602" in ids_out.lower(), f"SSD root PARTUUID not ...602: {ids_out}"
+    assert "11111111-2222-3333-4444-555555555603" in ids_out.lower(), f"SSD data PARTUUID not ...603: {ids_out}"
+    assert "SSD_KERNEL_OK" in ids_out, f"SSD ESP does not boot the root=...602 kernel: {ids_out}"
 
     rc, exp_out = run_cmd(
         "echo 'colchix-export-ok' > /ram/out/verify.txt && "

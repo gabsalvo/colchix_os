@@ -7,7 +7,7 @@ Every time `themis` powers on:
 2. **Custom BusyBox `/sbin/init`:**
    - Mounts `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/sys/firmware/efi/efivars`, and remounts `/` as `ro,noatime`.
    - Mounts a **384 MiB `tmpfs`** at `/ram` backing `/tmp`, `/var`, `/run`, `/root`, `/etc/resolv.conf`, `/etc/machine-id`, and `/ram/out`.
-   - Starts `/usr/local/bin/colchix-splash` (60 FPS `/dev/fb0` **Colchix Monolith Ignition**, locked via `KD_GRAPHICS` on `tty1`, ~3.80 s, press any key to skip) **in parallel** with boot initialization.
+   - Starts `/usr/local/bin/colchix-splash` (60 FPS `/dev/fb0` **Colchix** boot splash, locked via `KD_GRAPHICS` on `tty1`, ~3.80 s, press any key to skip) **in parallel** with boot initialization.
    - Mounts `USER_DATA` (`PARTUUID=11111111-2222-3333-4444-555555555503`) read-only (`ro,noatime`) at `/data`.
    - Sets hostname `themis`, loads the default **Italian (`it`)** console keymap onto `/dev/tty1`, and brings up loopback `lo`.
    - Runs `/usr/local/sbin/skylake-tune.sh` (logs to `/ram/var/log/boot.log`): sets CPU governor and HWP EPP to `performance`, THP to `always` (`defer+madvise`), `vm.overcommit_memory=1`, and attempts Intel RAPL `PL1=22W` / `PL2=25W`.
