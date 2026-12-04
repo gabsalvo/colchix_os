@@ -5,19 +5,21 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: flash-to-ssd [--force-hardware] <target_block_device>
+Usage: flash-to-ssd [--keep-data] [--force-hardware] <target_block_device>
 
-Example:
-  flash-to-ssd /dev/sda
-  flash-to-ssd /dev/nvme0n1
+Examples:
+  flash-to-ssd /dev/sda                 Full install (clones ESP, ROOT_RO, USER_DATA and expands /data)
+  flash-to-ssd --keep-data /dev/sda     OS-only upgrade (updates ESP + ROOT_RO, preserves /data & models!)
+  flash-to-ssd /dev/nvme0n1             Full install to NVMe SSD
 
 Verifies DMI product name matches 'HP EliteBook 840 G3', asks for explicit confirmation,
-clones all 3 GPT partitions (ESP, ROOT_RO, USER_DATA) from the boot medium to <target_block_device>,
-and expands Partition 3 (USER_DATA) to fill all remaining SSD capacity (~248 GB).
+clones the appliance partitions from the boot USB to <target_block_device>, sets SSD
+partition IDs (...600-603), and installs the matching SSD kernel (root=PARTUUID=...602).
 EOF
 }
 
 FORCE_HW=0
+KEEP_DATA=0
 TARGET=""
 
 while [ "$#" -gt 0 ]; do
@@ -28,6 +30,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --force-hardware)
             FORCE_HW=1
+            shift
+            ;;
+        --keep-data)
+            KEEP_DATA=1
             shift
             ;;
         *)
@@ -126,18 +132,153 @@ case "$CMDLINE_NOW" in
         ;;
 esac
 
+case "$SRC_REAL" in
+    *[0-9]) SRC_P1="${SRC_REAL}p1"; SRC_P2="${SRC_REAL}p2"; SRC_P3="${SRC_REAL}p3" ;;
+    *)      SRC_P1="${SRC_REAL}1";  SRC_P2="${SRC_REAL}2";  SRC_P3="${SRC_REAL}3" ;;
+esac
+
+case "$TARGET_REAL" in
+    *[0-9]) TARGET_P1="${TARGET_REAL}p1"; TARGET_P2="${TARGET_REAL}p2"; TARGET_P3="${TARGET_REAL}p3" ;;
+    *)      TARGET_P1="${TARGET_REAL}1";  TARGET_P2="${TARGET_REAL}2";  TARGET_P3="${TARGET_REAL}3" ;;
+esac
+
+# BusyBox-compatible dd helper (no GNU 'status=progress') in 64 MiB chunks for live progress
+copy_blocks_2m() {
+    SRC_DEV="$1"
+    DST_DEV="$2"
+    TOTAL_BLOCKS="$3"
+    LABEL="$4"
+    TOTAL_MIB=$((TOTAL_BLOCKS * 2))
+    CHUNK_BLOCKS=32
+    OFFSET=0
+    while [ "$OFFSET" -lt "$TOTAL_BLOCKS" ]; do
+        REM=$((TOTAL_BLOCKS - OFFSET))
+        if [ "$REM" -lt "$CHUNK_BLOCKS" ]; then
+            CNT="$REM"
+        else
+            CNT="$CHUNK_BLOCKS"
+        fi
+        dd if="$SRC_DEV" of="$DST_DEV" bs=2M skip="$OFFSET" seek="$OFFSET" count="$CNT" status=none
+        OFFSET=$((OFFSET + CNT))
+        COPIED_MIB=$((OFFSET * 2))
+        PCT=$((OFFSET * 100 / TOTAL_BLOCKS))
+        printf '\r[flash-to-ssd] %s: %d / %d MiB (%d%%)...' "$LABEL" "$COPIED_MIB" "$TOTAL_MIB" "$PCT"
+    done
+    printf '\n'
+}
+
+install_ssd_kernel_and_ids() {
+    echo "[flash-to-ssd] Installing SSD kernel on $TARGET_P1 ..."
+    if [ ! -b "$TARGET_P1" ]; then
+        echo "[flash-to-ssd] ERROR: ESP partition node $TARGET_P1 did not appear!" >&2
+        exit 1
+    fi
+    ESP_MNT="/ram/mnt/ssd-esp"
+    cleanup_esp() {
+        umount "$ESP_MNT" 2>/dev/null || true
+    }
+    trap cleanup_esp EXIT INT TERM
+    mkdir -p "$ESP_MNT"
+    mount -t vfat "$TARGET_P1" "$ESP_MNT"
+    if [ ! -s "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" ]; then
+        echo "[flash-to-ssd] ERROR: EFI/COLCHIX/BOOTX64-SSD.EFI missing on the boot medium (image too old?)." >&2
+        exit 1
+    fi
+    cp "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" "$ESP_MNT/EFI/BOOT/BOOTX64.EFI"
+    sync
+    umount "$ESP_MNT"
+    trap - EXIT INT TERM
+
+    echo "[flash-to-ssd] Assigning SSD partition IDs ..."
+    sfdisk --force --no-reread --disk-id "$TARGET_REAL" 11111111-2222-3333-4444-555555555600 >/dev/null
+    sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 1 11111111-2222-3333-4444-555555555601 >/dev/null
+    sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 2 11111111-2222-3333-4444-555555555602 >/dev/null
+    sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 3 11111111-2222-3333-4444-555555555603 >/dev/null
+    blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev/null || true
+    sleep 2
+}
+
+if [ "$KEEP_DATA" -eq 1 ]; then
+    # OS-only upgrade: overwrite ONLY Part 1 (ESP) and Part 2 (ROOT_RO), preserving Part 3 (/data & models!)
+    if [ ! -b "$SRC_P1" ] || [ ! -b "$SRC_P2" ]; then
+        echo "[flash-to-ssd] ERROR: Source ESP/ROOT_RO partitions ($SRC_P1, $SRC_P2) not found." >&2
+        exit 1
+    fi
+    if [ ! -b "$TARGET_P1" ] || [ ! -b "$TARGET_P2" ] || [ ! -b "$TARGET_P3" ]; then
+        echo "[flash-to-ssd] ERROR: --keep-data requires an existing 3-partition Colchix SSD install on $TARGET_REAL." >&2
+        echo "[flash-to-ssd] Run without --keep-data for a fresh install." >&2
+        exit 1
+    fi
+    SRC_P1_BYTES="$(blockdev --getsize64 "$SRC_P1" 2>/dev/null || echo 0)"
+    TGT_P1_BYTES="$(blockdev --getsize64 "$TARGET_P1" 2>/dev/null || echo 0)"
+    SRC_P2_BYTES="$(blockdev --getsize64 "$SRC_P2" 2>/dev/null || echo 0)"
+    TGT_P2_BYTES="$(blockdev --getsize64 "$TARGET_P2" 2>/dev/null || echo 0)"
+    if [ "$SRC_P1_BYTES" -le 0 ] || [ "$TGT_P1_BYTES" -lt "$SRC_P1_BYTES" ] || \
+       [ "$SRC_P2_BYTES" -le 0 ] || [ "$TGT_P2_BYTES" -lt "$SRC_P2_BYTES" ]; then
+        echo "[flash-to-ssd] ERROR: Target ESP/ROOT_RO partitions on $TARGET_REAL are smaller than the boot image." >&2
+        exit 1
+    fi
+
+    echo ""
+    echo "Mode             : OS-ONLY UPGRADE (--keep-data; preserves $TARGET_P3 /data & models)"
+    echo "Source Boot Disk : $SRC_REAL ($(lsblk -dn -o SIZE,MODEL "$SRC_REAL" 2>/dev/null || true))"
+    echo "Target SSD Disk  : $TARGET_REAL ($(lsblk -dn -o SIZE,MODEL "$TARGET_REAL" 2>/dev/null || true))"
+    echo ""
+    echo "WARNING: ESP ($TARGET_P1) and ROOT_RO ($TARGET_P2) will be overwritten."
+    echo "         USER_DATA ($TARGET_P3 -> /data) will be PRESERVED untouched."
+    printf "Type 'YES' to proceed: "
+    read -r CONFIRM
+    if [ "$CONFIRM" != "YES" ]; then
+        echo "[flash-to-ssd] Aborted."
+        exit 1
+    fi
+
+    umount "$TARGET_P1" 2>/dev/null || true
+    umount "$TARGET_P2" 2>/dev/null || true
+
+    P1_BLOCKS=$(( (SRC_P1_BYTES + 2097151) / 2097152 ))
+    P2_BLOCKS=$(( (SRC_P2_BYTES + 2097151) / 2097152 ))
+    copy_blocks_2m "$SRC_P1" "$TARGET_P1" "$P1_BLOCKS" "Upgrading ESP ($TARGET_P1)"
+    copy_blocks_2m "$SRC_P2" "$TARGET_P2" "$P2_BLOCKS" "Upgrading ROOT_RO ($TARGET_P2)"
+    sync
+
+    install_ssd_kernel_and_ids
+    sync
+
+    echo ""
+    echo "[flash-to-ssd] SUCCESS! Upgraded Colchix OS (ESP + ROOT_RO) on $TARGET_REAL (preserved $TARGET_P3 /data)."
+    lsblk -o NAME,SIZE,PARTLABEL,PARTUUID "$TARGET_REAL"
+    echo ""
+    echo "IMPORTANT: Power off ('poweroff -f'), REMOVE the USB flash drive, and boot from the internal SSD."
+    exit 0
+fi
+
+# Compute exact 2 MiB blocks to clone from source GPT Part 3 end (+ 1 MiB backup GPT tail), fallback 657 (1314 MiB)
+TOTAL_BLOCKS=657
+SRC_P3_NAME="$(basename "$SRC_P3")"
+if [ -r "/sys/class/block/$SRC_P3_NAME/start" ] && [ -r "/sys/class/block/$SRC_P3_NAME/size" ]; then
+    P3_START="$(cat "/sys/class/block/$SRC_P3_NAME/start" 2>/dev/null || echo 0)"
+    P3_SIZE="$(cat "/sys/class/block/$SRC_P3_NAME/size" 2>/dev/null || echo 0)"
+    if [ "$P3_START" -gt 0 ] && [ "$P3_SIZE" -gt 0 ]; then
+        TOTAL_SECTORS=$((P3_START + P3_SIZE + 2048))
+        TOTAL_BLOCKS=$(((TOTAL_SECTORS + 4095) / 4096))
+    fi
+fi
+TOTAL_MIB=$((TOTAL_BLOCKS * 2))
+MIN_TARGET_BYTES=$((TOTAL_MIB * 1048576))
+
 TARGET_BYTES="$(blockdev --getsize64 "$TARGET_REAL" 2>/dev/null || echo 0)"
-if [ "$TARGET_BYTES" -gt 0 ] && [ "$TARGET_BYTES" -lt 1344274432 ]; then
-    echo "[flash-to-ssd] ERROR: Target $TARGET_REAL is smaller than 1282 MiB ($TARGET_BYTES bytes)." >&2
+if [ "$TARGET_BYTES" -gt 0 ] && [ "$TARGET_BYTES" -lt "$MIN_TARGET_BYTES" ]; then
+    echo "[flash-to-ssd] ERROR: Target $TARGET_REAL is smaller than ${TOTAL_MIB} MiB ($TARGET_BYTES bytes)." >&2
     exit 1
 fi
 
-# Compute exact bytes to clone (1282 MiB covers the full 3-partition GPT image)
 echo ""
 echo "Source Boot Disk : $SRC_REAL ($(lsblk -dn -o SIZE,MODEL "$SRC_REAL" 2>/dev/null || true))"
 echo "Target SSD Disk  : $TARGET_REAL ($(lsblk -dn -o SIZE,MODEL "$TARGET_REAL" 2>/dev/null || true))"
 echo ""
 echo "WARNING: ALL EXISTING DATA ON $TARGET_REAL WILL BE PERMANENTLY ERASED!"
+echo "         (To upgrade only the OS and keep existing /data models, re-run with: flash-to-ssd --keep-data $TARGET_REAL)"
 printf "Type 'YES' to proceed: "
 read -r CONFIRM
 if [ "$CONFIRM" != "YES" ]; then
@@ -151,26 +292,9 @@ for p in "${TARGET_REAL}"*; do
     umount "$p" 2>/dev/null || true
 done
 
-# 3. Clone GPT + ESP + ROOT_RO + USER_DATA stub (1282 MiB exact appliance image)
-# Uses BusyBox-compatible dd (no GNU 'status=progress') in 64 MiB chunks for live progress.
-echo "[flash-to-ssd] Cloning appliance partitions (1282 MiB) from $SRC_REAL -> $TARGET_REAL ..."
-TOTAL_BLOCKS=641
-CHUNK_BLOCKS=32
-OFFSET=0
-while [ "$OFFSET" -lt "$TOTAL_BLOCKS" ]; do
-    REM=$((TOTAL_BLOCKS - OFFSET))
-    if [ "$REM" -lt "$CHUNK_BLOCKS" ]; then
-        CNT="$REM"
-    else
-        CNT="$CHUNK_BLOCKS"
-    fi
-    dd if="$SRC_REAL" of="$TARGET_REAL" bs=2M skip="$OFFSET" seek="$OFFSET" count="$CNT" status=none
-    OFFSET=$((OFFSET + CNT))
-    COPIED_MIB=$((OFFSET * 2))
-    PCT=$((OFFSET * 100 / TOTAL_BLOCKS))
-    printf '\r[flash-to-ssd] Cloned %d / 1282 MiB (%d%%)...' "$COPIED_MIB" "$PCT"
-done
-printf '\n'
+# 3. Clone GPT + ESP + ROOT_RO + USER_DATA stub
+echo "[flash-to-ssd] Cloning appliance partitions (${TOTAL_MIB} MiB) from $SRC_REAL -> $TARGET_REAL ..."
+copy_blocks_2m "$SRC_REAL" "$TARGET_REAL" "$TOTAL_BLOCKS" "Cloned"
 sync
 
 # 4. Relocate backup GPT header to the true end of the SSD and expand Partition 3 (USER_DATA)
@@ -183,41 +307,9 @@ echo ", +" | sfdisk -N 3 --force --no-reread "$TARGET_REAL" >/dev/null
 blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev/null || true
 sleep 2
 
-case "$TARGET_REAL" in
-    *[0-9]) TARGET_P1="${TARGET_REAL}p1"; TARGET_P3="${TARGET_REAL}p3" ;;
-    *)      TARGET_P1="${TARGET_REAL}1";  TARGET_P3="${TARGET_REAL}3" ;;
-esac
-
 # 5. Give the SSD its own partition IDs (...600-603) and install the matching kernel
 #    (root=PARTUUID=...602), so booting a Colchix USB stick never picks up the SSD's system partition.
-echo "[flash-to-ssd] Installing SSD kernel on $TARGET_P1 ..."
-if [ ! -b "$TARGET_P1" ]; then
-    echo "[flash-to-ssd] ERROR: ESP partition node $TARGET_P1 did not appear!" >&2
-    exit 1
-fi
-ESP_MNT="/ram/mnt/ssd-esp"
-cleanup_esp() {
-    umount "$ESP_MNT" 2>/dev/null || true
-}
-trap cleanup_esp EXIT INT TERM
-mkdir -p "$ESP_MNT"
-mount -t vfat "$TARGET_P1" "$ESP_MNT"
-if [ ! -s "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" ]; then
-    echo "[flash-to-ssd] ERROR: EFI/COLCHIX/BOOTX64-SSD.EFI missing on the boot medium (image too old?)." >&2
-    exit 1
-fi
-cp "$ESP_MNT/EFI/COLCHIX/BOOTX64-SSD.EFI" "$ESP_MNT/EFI/BOOT/BOOTX64.EFI"
-sync
-umount "$ESP_MNT"
-trap - EXIT INT TERM
-
-echo "[flash-to-ssd] Assigning SSD partition IDs ..."
-sfdisk --force --no-reread --disk-id "$TARGET_REAL" 11111111-2222-3333-4444-555555555600 >/dev/null
-sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 1 11111111-2222-3333-4444-555555555601 >/dev/null
-sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 2 11111111-2222-3333-4444-555555555602 >/dev/null
-sfdisk --force --no-reread --part-uuid "$TARGET_REAL" 3 11111111-2222-3333-4444-555555555603 >/dev/null
-blockdev --rereadpt "$TARGET_REAL" 2>/dev/null || partx -u "$TARGET_REAL" 2>/dev/null || true
-sleep 2
+install_ssd_kernel_and_ids
 
 if [ ! -b "$TARGET_P3" ]; then
     echo "[flash-to-ssd] ERROR: Expanded partition node $TARGET_P3 did not appear!" >&2

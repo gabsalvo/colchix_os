@@ -174,12 +174,37 @@ jobs:
           bash rootfs/build_rootfs.sh
           df -h
 
+      - name: Verify all fetch-model preset URLs return HTTP 200 (ungated)
+        run: |
+          sh rootfs/overlay/usr/bin/fetch-model --print-preset-urls | while read -r preset url; do
+            echo "[presets] Checking $preset -> $url"
+            curl -fsSIL --retry 3 --retry-delay 3 "$url" >/dev/null || {
+              echo "[presets] ERROR: Preset '$preset' failed HTTP check ($url) — gated or broken!" >&2
+              exit 1
+            }
+          done
+          echo "[presets] All fetch-model presets verified HTTP 200 (open / ungated)."
+
+      - name: Restore cached built-in starter GGUF model
+        id: cache-starter-model
+        uses: actions/cache/restore@v6
+        with:
+          path: cache/models
+          key: starter-model-smollm2-135m-q4_0-v1
+
       - name: Assemble 3-partition GPT disk image (pure userspace)
         run: |
           bash image/build_image.sh
           # Prune unpacked rootfs tree immediately after ext4 assembly to keep runner SSD spacious
           sudo rm -rf build/rootfs
           df -h
+
+      - name: Save built-in starter GGUF model cache
+        if: ${{ steps.cache-starter-model.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: cache/models
+          key: starter-model-smollm2-135m-q4_0-v1
 
       - name: Verify image in headless QEMU (OVMF + Skylake-Client)
         run: |
@@ -212,7 +237,8 @@ jobs:
           - **Linux Kernel:** \`${KERNEL_VERSION}\` (monolithic \`CONFIG_MODULES=n\`, \`CONFIG_EFI_STUB=y\`, built-in Skylake DMC + \`iwlwifi\` 8000C/7265D + \`regulatory.db\`, mitigations off, \`CONFIG_POWERCAP\` + \`CONFIG_INTEL_RAPL\`, \`i915.enable_dc=2\`, no \`i915.enable_psr\`)
           - **llama.cpp:** \`${LLAMA_SHORT}\` (\`-march=skylake -mavx2 -mfma -mf16c -mno-avx512f -flto=auto\`, Alpine ${ALPINE_VERSION}/musl, verified 0 AVX-512 instructions)
           - **Userland:** Alpine Linux \`${ALPINE_VERSION}\` (musl + BusyBox custom \`/sbin/init\`, Python 3 + \`pip\`, \`file\`, 384 MB \`/ram\` tmpfs, read-only \`/\` and \`/data\`)
-          - **Verification:** Passed automated headless OVMF + \`qemu-system-x86_64 -cpu Skylake-Client -m 4096\` verification suite (idle RAM < 95 MB, zero SIGILL)
+          - **Built-in Starter Model:** \`SmolLM2-135M-Instruct-Q4_0\` (88 MiB, pre-installed at \`/data/models/active.gguf\` so \`chat\` and \`start-llm\` work immediately offline)
+          - **Verification:** Passed automated 9-stage headless OVMF + \`qemu-system-x86_64 -cpu Skylake-Client -m 4096\` suite (idle RAM < 95 MB, live \`chat\`/\`start-llm\`/\`llama-cli\`/OpenAI/Anthropic inference, USB + standalone SSD boot + cold-reboot persistence/amnesia/SSH auth, \`--keep-data\` upgrade, zero SIGILL)
           - **Compressed Asset:** \`colchix_os.img.xz\` (${IMG_SIZE})
           - **SHA-256:** \`${SHA256_VAL}\`
           - **Source Commit:** \`${GITHUB_SHA}\`
@@ -220,8 +246,8 @@ jobs:
           ### Quick Start
           1. Flash \`colchix_os.img.xz\` to a USB drive with Rufus (DD mode).
           2. Boot HP EliteBook 840 G3 with **Secure Boot OFF** (UEFI Native).
-          3. Optionally install permanently to the internal SSD: \`flash-to-ssd /dev/sda\` (or \`/dev/nvme0n1\`).
-          4. Connect network (\`eth0\` auto-DHCP or \`wifi-connect <SSID> <PASS>\`), fetch a preset GGUF model (\`fetch-model --preset flint40b\`), and run \`start-llm\`.
+          3. Install to the internal SSD: \`flash-to-ssd /dev/sda\` (fresh install) or \`flash-to-ssd --keep-data /dev/sda\` (OS-only upgrade keeping \`/data/models\`).
+          4. Run \`chat\` or \`start-llm\` immediately with the built-in starter model, or connect network (\`eth0\` auto-DHCP or \`wifi-connect <SSID> <PASS>\`) and pull a 16 GB Skylake model (\`fetch-model --list-presets\`).
           EOF
 
           if gh release view latest >/dev/null 2>&1; then

@@ -12,7 +12,7 @@ Usage:
   use-model --help                 Show this help message
 
 Preset aliases accepted:
-  flint40b, qwen36-35b, qwen38-27b, qwen38-27b-heretic, gemma4-12b
+  smollm2-135m, flint40b, qwen36-35b, qwen38-27b, qwen38-27b-heretic, gemma4-12b
 EOF
 }
 
@@ -41,9 +41,10 @@ if ! mountpoint -q /data 2>/dev/null; then
 fi
 
 case "$1" in
-    flint40b)           TARGET="flint-40b-a2.5b-abliterated-12g.gguf" ;;
+    smollm2-135m)       TARGET="smollm2-135m-instruct-q4_0.gguf" ;;
+    flint40b)           TARGET="flint-40b-a2.5b-abliterated-iq2_s.gguf" ;;
     qwen36-35b)         TARGET="qwen3.6-35b-a3b-uncensored-iq2_m.gguf" ;;
-    qwen38-27b)         TARGET="qwen3.8-27b-uncensored-q3_k_m.gguf" ;;
+    qwen38-27b)         TARGET="qwen3.8-27b-uncensored-iq3_m.gguf" ;;
     qwen38-27b-heretic) TARGET="qwen3.8-27b-heretic-rvn-q3_k_m.gguf" ;;
     gemma4-12b)         TARGET="gemma4-12b-qat-uncensored-q4_k_m.gguf" ;;
     *.gguf)             TARGET="$(basename "$1")" ;;

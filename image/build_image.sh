@@ -7,6 +7,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BZIMAGE="${BZIMAGE:-$REPO_ROOT/build/kernel/bzImage}"
 BZIMAGE_SSD="${BZIMAGE_SSD:-$REPO_ROOT/build/kernel/bzImage-ssd}"
 ROOTFS_DIR="${ROOTFS_DIR:-$REPO_ROOT/build/rootfs}"
+MODEL_CACHE_DIR="${MODEL_CACHE_DIR:-$REPO_ROOT/cache/models}"
+STARTER_MODEL_NAME="smollm2-135m-instruct-q4_0.gguf"
+STARTER_MODEL_URL="${STARTER_MODEL_URL:-https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_0.gguf}"
+STARTER_MODEL_PATH="$MODEL_CACHE_DIR/$STARTER_MODEL_NAME"
 WORK_DIR="${WORK_DIR:-$REPO_ROOT/build/work-image}"
 DIST_DIR="${DIST_DIR:-$REPO_ROOT/dist}"
 OUT_IMG="${OUT_IMG:-$DIST_DIR/colchix_os.img}"
@@ -20,15 +24,15 @@ DATA_PARTUUID="11111111-2222-3333-4444-555555555503"
 # Partition geometry (512-byte sectors, 1 MiB = 2048 sectors aligned)
 # Part 1 (ESP)       : start=1 MiB    (2048),    size=128 MiB  (262144 sectors)
 # Part 2 (ROOT_RO)   : start=129 MiB  (264192),  size=1024 MiB (2097152 sectors)
-# Part 3 (USER_DATA) : start=1153 MiB (2361344), size=128 MiB  (262144 sectors)
-# Backup GPT tail    : 1 MiB at end   -> total raw image = 1282 MiB
+# Part 3 (USER_DATA) : start=1153 MiB (2361344), size=160 MiB  (327680 sectors, holds 88 MiB starter GGUF + headroom)
+# Backup GPT tail    : 1 MiB at end   -> total raw image = 1314 MiB
 ESP_START_MIB=1
 ESP_SIZE_MIB=128
 ROOT_START_MIB=129
 ROOT_SIZE_MIB=1024
 DATA_START_MIB=1153
-DATA_SIZE_MIB=128
-TOTAL_SIZE_MIB=1282
+DATA_SIZE_MIB=160
+TOTAL_SIZE_MIB=1314
 
 if [[ ! -s "$BZIMAGE" ]]; then
     echo "[image] ERROR: Kernel bzImage not found at $BZIMAGE!" >&2
@@ -71,26 +75,44 @@ sudo mkfs.ext4 -F -q \
 sudo chown "$(id -u):$(id -g)" "$ROOT_IMG"
 e2fsck -fn "$ROOT_IMG"
 
-# 3. Build Part 3 (USER_DATA, 128 MiB ext4 stub, expanded to ~248 GB by flash-to-ssd)
-echo "[image] Creating Part 3 (USER_DATA, ${DATA_SIZE_MIB} MiB ext4 stub)..."
+# 3. Build Part 3 (USER_DATA, 160 MiB ext4 stub pre-seeded with SmolLM2-135M starter GGUF; expanded to ~248 GB by flash-to-ssd)
+echo "[image] Preparing built-in starter GGUF model ($STARTER_MODEL_NAME)..."
+mkdir -p "$MODEL_CACHE_DIR"
+if [[ ! -s "$STARTER_MODEL_PATH" ]]; then
+    echo "[image] Downloading $STARTER_MODEL_URL ..."
+    curl -fL --retry 3 --retry-delay 5 -o "${STARTER_MODEL_PATH}.tmp" "$STARTER_MODEL_URL"
+    mv -f "${STARTER_MODEL_PATH}.tmp" "$STARTER_MODEL_PATH"
+else
+    echo "[image] Using cached starter model: $STARTER_MODEL_PATH ($(du -h "$STARTER_MODEL_PATH" | cut -f1))"
+fi
+STARTER_MAGIC="$(python3 -c 'import sys; print(open(sys.argv[1],"rb").read(4).hex())' "$STARTER_MODEL_PATH")"
+if [[ "$STARTER_MAGIC" != "47475546" ]]; then
+    echo "[image] ERROR: Starter model at $STARTER_MODEL_PATH has invalid GGUF magic '$STARTER_MAGIC'!" >&2
+    rm -f "$STARTER_MODEL_PATH"
+    exit 1
+fi
+
+echo "[image] Creating Part 3 (USER_DATA, ${DATA_SIZE_MIB} MiB ext4 stub with starter model)..."
 DATA_STUB_DIR="$WORK_DIR/data-stub"
 mkdir -p "$DATA_STUB_DIR/models" "$DATA_STUB_DIR/bin" "$DATA_STUB_DIR/scripts" "$DATA_STUB_DIR/ssh"
+cp "$STARTER_MODEL_PATH" "$DATA_STUB_DIR/models/$STARTER_MODEL_NAME"
+ln -snf "$STARTER_MODEL_NAME" "$DATA_STUB_DIR/models/active.gguf"
 cat > "$DATA_STUB_DIR/README.txt" <<'EOF'
 COLCHIX OS (colchix_os / host: themis) — USER_DATA Partition (/data)
 
 Directories:
-  /data/models/   Store GGUF models here (active.gguf symlink is launched by start-llm).
+  /data/models/   Store GGUF models here (pre-seeded with smollm2-135m-instruct-q4_0.gguf as active.gguf).
   /data/bin/      Prepended to $PATH; place static/musl custom binaries here.
   /data/scripts/  Place custom Python or shell scripts here.
   /data/ssh/      Optional authorized_keys file for ssh-toggle on.
 
 Mounted read-only by default. Use 'rw-data' before modifying and 'ro-data' afterward.
-Use 'fetch-model' to download GGUF models automatically.
+Run 'chat' or 'start-llm' immediately with the built-in starter model, or use 'fetch-model --list-presets' for 16 GB Skylake models.
 When installed to the internal SSD via 'flash-to-ssd', this partition expands to fill the entire drive.
 EOF
 chmod 0755 "$DATA_STUB_DIR" "$DATA_STUB_DIR/models" "$DATA_STUB_DIR/bin" "$DATA_STUB_DIR/scripts"
 chmod 0700 "$DATA_STUB_DIR/ssh"
-chmod 0644 "$DATA_STUB_DIR/README.txt"
+chmod 0644 "$DATA_STUB_DIR/README.txt" "$DATA_STUB_DIR/models/$STARTER_MODEL_NAME"
 sudo chown -R 0:0 "$DATA_STUB_DIR"
 
 DATA_IMG="$WORK_DIR/data.img"

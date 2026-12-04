@@ -255,11 +255,11 @@ with QemuSession(
     run_cmd = vm.run_cmd
 
     # 1. Wait for OVMF -> Linux EFI_STUB -> /sbin/init shell prompt
-    print("[qemu-verify] [1/7] Waiting for OVMF boot into custom /sbin/init shell (host: themis)...", flush=True)
+    print("[qemu-verify] [1/9] Waiting for OVMF boot into custom /sbin/init shell (host: themis)...", flush=True)
     vm.read_until("themis:", boot_timeout_s, "shell prompt")
     vm.read_until("# ", 15, "shell prompt terminator")
     time.sleep(1.0)
-    print("\n[qemu-verify] PASS [1/7]: Booted cleanly into /sbin/init (themis) with zero kernel panic!", flush=True)
+    print("\n[qemu-verify] PASS [1/9]: Booted cleanly into /sbin/init (themis) with zero kernel panic!", flush=True)
 
     rc, host_out = run_cmd("hostname")
     assert rc == 0 and host_out.strip() == "themis", f"Unexpected hostname: '{host_out}'"
@@ -277,7 +277,7 @@ with QemuSession(
     # Note: MemAvailable subtracts Linux's static zone low-watermark reserve (~120 MB on 4 GB RAM),
     # so compute standard Linux 'free -m' used RAM (MemTotal - MemFree - Buffers - Cached - SReclaimable)
     # AND also verify strict unadjusted allocated RAM (MemTotal - MemFree) < 95 MB.
-    print("[qemu-verify] [2/7] Checking idle OS RAM usage (< 95 MB)...", flush=True)
+    print("[qemu-verify] [2/9] Checking idle OS RAM usage (< 95 MB)...", flush=True)
     rc, meminfo = run_cmd(
         "awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable):/ {print $1, $2}' /proc/meminfo"
     )
@@ -305,13 +305,13 @@ with QemuSession(
     assert used_mb < 95.0, f"Idle OS RAM usage too high: {used_mb:.1f} MB (limit < 95 MB)"
     assert alloc_mb < 95.0, f"Total allocated RAM (incl. cache) too high: {alloc_mb:.1f} MB (limit < 95 MB)"
     print(
-        f"[qemu-verify] PASS [2/7]: Idle OS RAM usage is {used_mb:.1f} MB "
+        f"[qemu-verify] PASS [2/9]: Idle OS RAM usage is {used_mb:.1f} MB "
         f"(total allocated incl. cache: {alloc_mb:.1f} MB, limit < 95 MB)!",
         flush=True,
     )
 
-    # 3. Assert /ram is tmpfs, / is ro+noatime, /data is ro+noatime, /data/bin is in $PATH
-    print("[qemu-verify] [3/7] Checking mounts (/ ro,noatime, /data ro,noatime, /ram tmpfs) and $PATH...", flush=True)
+    # 3. Assert /ram is tmpfs, / is ro+noatime, /data is ro+noatime, /data/bin is in $PATH, starter model present
+    print("[qemu-verify] [3/9] Checking mounts (/ ro,noatime, /data ro,noatime, /ram tmpfs), $PATH, and built-in starter model...", flush=True)
     rc, mounts_out = run_cmd("cat /proc/mounts")
     assert rc == 0, f"cat /proc/mounts failed (rc={rc})"
     mount_map = parse_mounts(mounts_out)
@@ -327,12 +327,17 @@ with QemuSession(
     assert rc == 0, f"echo PATH failed (rc={rc})"
     assert "/data/bin" in path_out.split(":"), f"/data/bin not in PATH: {path_out}"
 
-    rc, data_dirs = run_cmd("ls -d /data/models /data/bin /data/scripts")
-    assert rc == 0, f"Expected /data subdirectories missing: {data_dirs}"
-    print("[qemu-verify] PASS [3/7]: Mounts (/ ro,noatime, /data ro,noatime, /ram tmpfs) and /data/bin in $PATH verified!", flush=True)
+    rc, data_dirs = run_cmd(
+        "ls -d /data/models /data/bin /data/scripts && "
+        "test -s /data/models/smollm2-135m-instruct-q4_0.gguf && "
+        "test -L /data/models/active.gguf && "
+        "test \"$(readlink /data/models/active.gguf)\" = 'smollm2-135m-instruct-q4_0.gguf'"
+    )
+    assert rc == 0, f"Expected /data subdirectories or built-in starter model missing: {data_dirs}"
+    print("[qemu-verify] PASS [3/9]: Mounts (/ ro,noatime, /data ro,noatime, /ram tmpfs), $PATH, and starter model verified!", flush=True)
 
     # 4. Assert llama-server --version, llama-cli --version, python3 --version execute cleanly (no SIGILL)
-    print("[qemu-verify] [4/7] Verifying llama-server, llama-cli, and python3 on Skylake-Client CPU...", flush=True)
+    print("[qemu-verify] [4/9] Verifying llama-server, llama-cli, and python3 on Skylake-Client CPU...", flush=True)
     rc, llama_srv_ver = run_cmd("/usr/local/bin/llama-server --version", timeout=90)
     assert rc == 0, f"llama-server --version failed (rc={rc}): {llama_srv_ver}"
 
@@ -371,10 +376,10 @@ with QemuSession(
         timeout=120,
     )
     assert rc == 0 and "COLCHIX_PY_NATIVE_OK" in pyc_out, f"Live Cython native compile test failed (rc={rc}): {pyc_out}"
-    print("[qemu-verify] PASS [4/7]: llama.cpp, splash, git, C/C++ compiler, and Cython Python-to-native compiler verified!", flush=True)
+    print("[qemu-verify] PASS [4/9]: llama.cpp, splash, git, C/C++ compiler, and Cython Python-to-native compiler verified!", flush=True)
 
     # 5. Live functional verification of all daemons & helper CLIs (not just --help!)
-    print("[qemu-verify] [5/7] Running live functional tests for colchix, D-Bus+iwd, dhcpcd+DNS, sshd+passwd, rw/ro-data, use-model, and set-keymap...", flush=True)
+    print("[qemu-verify] [5/9] Running live functional tests for colchix, skylake-tune, D-Bus+iwd+iw, dhcpcd+DNS, sshd+passwd, rw/ro-data, use-model, export-ram, and set-keymap...", flush=True)
     for cli in ("colchix", "colchix-info", "chat", "fetch-model", "use-model", "start-llm", "wifi-connect", "rw-data", "ro-data", "export-ram", "flash-to-ssd", "ssh-toggle", "set-keymap"):
         rc, out = run_cmd(f"{cli} --help")
         assert rc == 0, f"{cli} --help failed (rc={rc}): {out}"
@@ -402,12 +407,20 @@ with QemuSession(
         f"eth0 dhcpcd / resolv.conf check failed (rc={rc}): {net_out}"
     )
 
-    # Verify D-Bus + iwd start cleanly on our custom kernel (check_crypto passes & net.connman.iwd registers!)
+    # Verify skylake-tune.sh settings & zero [init] WARNING lines in boot.log
+    rc, tune_out = run_cmd(
+        "grep -q '\\[always\\]' /sys/kernel/mm/transparent_hugepage/enabled && "
+        "test \"$(cat /proc/sys/vm/overcommit_memory)\" = '1' && "
+        "! grep -q '^\\[init\\] WARNING:' /ram/var/log/boot.log"
+    )
+    assert rc == 0, f"skylake-tune / boot.log verification failed (rc={rc}): {tune_out}"
+
+    # Verify D-Bus + iwd + iw + wpa_supplicant start cleanly on our custom kernel (check_crypto passes & net.connman.iwd registers!)
     rc, iwd_out = run_cmd(
-        "wifi-connect --check-daemons && iwctl adapter list && wpa_supplicant -v | head -n1"
+        "wifi-connect --check-daemons && iwctl adapter list && iw --version && wpa_supplicant -v | head -n1"
     )
     assert rc == 0 and "net.connman.iwd" in iwd_out, (
-        f"D-Bus + iwd daemon check failed (rc={rc}): {iwd_out}"
+        f"D-Bus + iwd + iw daemon check failed (rc={rc}): {iwd_out}"
     )
 
     # Verify ssh-toggle on/status/off AND ephemeral 'passwd' in /ram/etc/shadow
@@ -418,29 +431,97 @@ with QemuSession(
     )
     assert rc == 0, f"ssh-toggle / passwd live test failed (rc={rc}): {ssh_out}"
 
-    # Verify rw-data -> write mock GGUF -> ro-data -> use-model -> fetch-model skip-existing -> cleanup
+    # Verify export-ram exits cleanly when /ram/out is empty
+    rc, empty_exp = run_cmd("rm -rf /ram/out/* && export-ram | grep -q 'nothing to export'")
+    assert rc == 0, f"export-ram empty check failed (rc={rc}): {empty_exp}"
+
+    # Verify rw-data -> write mock GGUF -> ro-data -> use-model -> fetch-model skip-existing -> restore starter model
     rc, model_flow = run_cmd(
         "rw-data && "
-        "python3 -c 'open(\"/data/models/flint-40b-a2.5b-abliterated-12g.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00\")' && "
+        "python3 -c 'open(\"/data/models/flint-40b-a2.5b-abliterated-iq2_s.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00\")' && "
         "ro-data && "
         "use-model flint40b && "
-        "use-model | grep -q 'Active: flint-40b-a2.5b-abliterated-12g.gguf' && "
+        "use-model | grep -q 'Active: flint-40b-a2.5b-abliterated-iq2_s.gguf' && "
         "fetch-model --preset flint40b && "
-        "rw-data && rm -f /data/models/flint-40b-a2.5b-abliterated-12g.gguf /data/models/active.gguf && ro-data && "
+        "use-model smollm2-135m && "
+        "rw-data && rm -f /data/models/flint-40b-a2.5b-abliterated-iq2_s.gguf && ro-data && "
+        "use-model | grep -q 'Active: smollm2-135m-instruct-q4_0.gguf' && "
         "grep ' /data ' /proc/mounts | grep -q 'ro,'"
     )
     assert rc == 0, f"rw-data / use-model / fetch-model live flow failed (rc={rc}): {model_flow}"
 
-    # Verify keymap listing & Italian map presence
-    rc, km_out = run_cmd("test -r /usr/share/bkeymaps/it/it.bmap.gz && set-keymap --list | grep -qx 'it'")
-    assert rc == 0, f"set-keymap --list check failed: {km_out}"
+    # Verify set-keymap live switching (us -> it) & keymap listing
+    rc, km_out = run_cmd(
+        "test -r /usr/share/bkeymaps/it/it.bmap.gz && set-keymap --list | grep -qx 'it' && "
+        "set-keymap us && test \"$(cat /ram/run/keymap)\" = 'us' && "
+        "set-keymap it && test \"$(cat /ram/run/keymap)\" = 'it'"
+    )
+    assert rc == 0, f"set-keymap live switch check failed (rc={rc}): {km_out}"
 
     rc, presets_out = run_cmd("fetch-model --list-presets")
-    assert rc == 0 and "flint40b" in presets_out and "gemma4-12b" in presets_out, f"fetch-model --list-presets failed: {presets_out}"
-    print("[qemu-verify] PASS [5/7]: colchix, D-Bus+iwd, dhcpcd+DNS, sshd+passwd, rw/ro-data, and use-model all verified live!", flush=True)
+    assert rc == 0 and "flint40b" in presets_out and "gemma4-12b" in presets_out and "smollm2-135m" in presets_out, (
+        f"fetch-model --list-presets failed: {presets_out}"
+    )
+    print("[qemu-verify] PASS [5/9]: colchix, skylake-tune, D-Bus+iwd+iw, dhcpcd+DNS, sshd+passwd, rw/ro-data, use-model, export-ram, and set-keymap all verified live!", flush=True)
 
-    # 6. End-to-end flash-to-ssd + export-ram verification on virtual 1536 MiB target SSD (/dev/sdb)
-    print("[qemu-verify] [6/7] Running end-to-end flash-to-ssd & export-ram test on /dev/sdb...", flush=True)
+    # 6. Live end-to-end inference test using the built-in starter GGUF model (chat, start-llm, OpenAI & Anthropic APIs, llama-cli)
+    print("[qemu-verify] [6/9] Running live end-to-end LLM inference tests (chat, start-llm, OpenAI/Anthropic APIs, llama-cli)...", flush=True)
+
+    # 6a. One-shot 'chat' auto-starts 'start-llm' with default flags (ctx=16384), streams a real reply, and shuts down cleanly
+    rc, chat_out = run_cmd("chat --max-tokens 8 'Reply with hello.'", timeout=180)
+    assert rc == 0 and len(chat_out.strip()) > 0, f"Live 'chat' inference failed (rc={rc}): {chat_out}"
+
+    rc, srv_log = run_cmd("cat /ram/var/log/llama-server.log && ! pidof llama-server")
+    assert rc == 0, f"llama-server did not exit cleanly after chat (rc={rc}): {srv_log}"
+    assert "invalid argument" not in srv_log.lower(), f"Invalid argument in llama-server log: {srv_log}"
+    assert "LLAMA_ARG_MODEL" not in srv_log, f"Unexpected LLAMA_ARG_MODEL warning in llama-server log: {srv_log}"
+
+    # 6b. Launch start-llm directly (--lan --port 8081) and test /health, /v1/models, OpenAI /v1/chat/completions, and Anthropic /v1/messages
+    rc, srv_start_out = run_cmd(
+        "start-llm --lan --port 8081 --ctx 2048 >/ram/var/log/start-llm-ci.log 2>&1 & echo $! > /ram/run/ci-llm.pid; "
+        "( i=0; while [ \"$i\" -lt 90 ]; do "
+        "curl -sf http://127.0.0.1:8081/health >/dev/null && exit 0; "
+        "sleep 1; i=$((i+1)); done; cat /ram/var/log/start-llm-ci.log; exit 1 )",
+        timeout=120,
+    )
+    assert rc == 0, f"start-llm --lan --port 8081 did not become healthy (rc={rc}): {srv_start_out}"
+
+    try:
+        rc, oai_out = run_cmd(
+            "curl -sf http://127.0.0.1:8081/v1/models | jq -e '.data | length > 0' >/dev/null && "
+            "curl -sf http://127.0.0.1:8081/v1/chat/completions -H 'Content-Type: application/json' "
+            "-d '{\"model\":\"local\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"Say hi\"}]}' "
+            "| jq -er '.choices[0].message.content | select(length > 0)'",
+            timeout=120,
+        )
+        assert rc == 0 and len(oai_out.strip()) > 0, f"OpenAI /v1/chat/completions failed (rc={rc}): {oai_out}"
+
+        rc, ant_out = run_cmd(
+            "curl -sf http://127.0.0.1:8081/v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' "
+            "-d '{\"model\":\"local\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"Say hi\"}]}' "
+            "| jq -er '.content[0].text | select(length > 0)'",
+            timeout=120,
+        )
+        assert rc == 0 and len(ant_out.strip()) > 0, f"Anthropic /v1/messages failed (rc={rc}): {ant_out}"
+    finally:
+        run_cmd(
+            "kill \"$(cat /ram/run/ci-llm.pid 2>/dev/null)\" 2>/dev/null || pkill llama-server 2>/dev/null || true; "
+            "rm -f /ram/run/ci-llm.pid; "
+            "for _ in 1 2 3 4 5 6 7 8 9 10; do pidof llama-server >/dev/null 2>&1 || break; sleep 0.5; done"
+        )
+
+    # 6c. Verify direct llama-cli invocation with documented Skylake flags
+    rc, cli_out = run_cmd(
+        "taskset -c 0-1 /usr/local/bin/llama-cli --model /data/models/active.gguf "
+        "--threads 2 --threads-batch 2 --ctx-size 512 --cache-type-k q8_0 --cache-type-v q4_0 "
+        "--flash-attn on --no-warmup --single-turn -n 6 --prompt 'Hello' --no-display-prompt </dev/null",
+        timeout=120,
+    )
+    assert rc == 0 and len(cli_out.strip()) > 0, f"llama-cli live inference failed (rc={rc}): {cli_out}"
+    print("[qemu-verify] PASS [6/9]: Live chat, start-llm --lan (OpenAI + Anthropic APIs), and llama-cli inference verified on Skylake-Client!", flush=True)
+
+    # 7. End-to-end flash-to-ssd + export-ram + flash-to-ssd --keep-data verification on virtual 1536 MiB target SSD (/dev/sdb)
+    print("[qemu-verify] [7/9] Running end-to-end flash-to-ssd, export-ram & --keep-data upgrade test on /dev/sdb...", flush=True)
     rc, flash_out = run_cmd("printf 'YES\\n' | flash-to-ssd --force-hardware /dev/sdb", timeout=180)
     assert rc == 0, f"flash-to-ssd failed (rc={rc}): {flash_out}"
     assert "SUCCESS!" in flash_out, f"flash-to-ssd missing SUCCESS marker: {flash_out}"
@@ -463,26 +544,32 @@ with QemuSession(
     )
     assert rc == 0, f"export-ram live test failed (rc={rc}): {exp_out}"
 
+    # Test OS-only upgrade (--keep-data) preserves /dev/sdb3 (/data, exported files, and models)
+    rc, keep_out = run_cmd("printf 'YES\\n' | flash-to-ssd --keep-data --force-hardware /dev/sdb", timeout=180)
+    assert rc == 0 and "SUCCESS!" in keep_out, f"flash-to-ssd --keep-data failed (rc={rc}): {keep_out}"
+
     rc, verify_p3 = run_cmd(
         "mkdir -p /ram/mnt/verify-ssd && mount -t ext4 -o ro /dev/sdb3 /ram/mnt/verify-ssd && "
-        "test -d /ram/mnt/verify-ssd/models && test -f /ram/mnt/verify-ssd/README.txt && "
+        "test -s /ram/mnt/verify-ssd/models/smollm2-135m-instruct-q4_0.gguf && "
+        "test -f /ram/mnt/verify-ssd/README.txt && "
         "grep -q 'colchix-export-ok' /ram/mnt/verify-ssd/themis-out-*/verify.txt && "
         "df -Pk /ram/mnt/verify-ssd | awk 'END {print int($2 / 1024)}' && "
         "umount /ram/mnt/verify-ssd"
     )
-    assert rc == 0, f"Expanded /dev/sdb3 + export-ram content check failed (rc={rc}): {verify_p3}"
+    assert rc == 0, f"Expanded /dev/sdb3 + --keep-data + export-ram content check failed (rc={rc}): {verify_p3}"
     expanded_mib = int(verify_p3.strip().splitlines()[-1])
     assert expanded_mib > 300, f"Expected /dev/sdb3 ext4 to expand > 300 MiB, got {expanded_mib} MiB"
-    print(f"[qemu-verify] PASS [6/7]: flash-to-ssd + export-ram verified end-to-end (/dev/sdb3 expanded to {expanded_mib} MiB)!", flush=True)
+    print(f"[qemu-verify] PASS [7/9]: flash-to-ssd + export-ram + --keep-data upgrade verified (/dev/sdb3 expanded to {expanded_mib} MiB)!", flush=True)
 
     # Flush writes to test_ssd and shut down USB VM cleanly before booting the flashed SSD standalone
     vm.poweroff()
 
 # =========================================================================
 # STAGE 2: Boot ONLY the flashed SSD image (NO USB attached!) and verify
-#          SSD PARTUUIDs (...602/...603), dynamic /etc/fstab, and all /data CLIs
+#          SSD PARTUUIDs (...602/...603), dynamic /etc/fstab, /data CLIs & live chat,
+#          then stage persistent /data files + ephemeral /ram file for Stage 3 reboot check
 # =========================================================================
-print("[qemu-verify] [7/7] Booting flashed SSD standalone (no USB) and verifying SSD PARTUUID / fstab / /data CLIs...", flush=True)
+print("[qemu-verify] [8/9] Booting flashed SSD standalone (no USB) and verifying SSD PARTUUID / fstab / /data CLIs / live chat...", flush=True)
 with QemuSession(
     drives=[f"file={test_ssd},format=raw,if=ide,index=0"],
     vars_path=ovmf_vars_ssd,
@@ -531,17 +618,19 @@ with QemuSession(
         f"Stale USB PARTUUID found in SSD /etc/fstab:\n{fstab_out}"
     )
 
-    # colchix banner must show /data mounted
+    # colchix banner must show /data mounted and the built-in starter model active
     rc, ssd_banner = run_cmd("colchix")
-    assert rc == 0 and "unmounted" not in ssd_banner, f"SSD colchix banner reported unmounted /data: {ssd_banner}"
+    assert rc == 0 and "unmounted" not in ssd_banner and "smollm2-135m-instruct-q4_0.gguf" in ssd_banner, (
+        f"SSD colchix banner unexpected: {ssd_banner}"
+    )
 
     # Verify rw-data, ro-data, use-model, and fetch-model (skip-existing) on SSD
     rc, ssd_model_flow = run_cmd(
         "rw-data && grep ' /data ' /proc/mounts | grep -q 'rw,' && "
-        "python3 -c 'open(\"/data/models/flint-40b-a2.5b-abliterated-12g.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00\")' && "
+        "python3 -c 'open(\"/data/models/flint-40b-a2.5b-abliterated-iq2_s.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00\")' && "
         "ro-data && grep ' /data ' /proc/mounts | grep -q 'ro,' && "
         "use-model flint40b && "
-        "use-model | grep -q 'Active: flint-40b-a2.5b-abliterated-12g.gguf' && "
+        "use-model | grep -q 'Active: flint-40b-a2.5b-abliterated-iq2_s.gguf' && "
         "fetch-model --preset flint40b && "
         "grep ' /data ' /proc/mounts | grep -q 'ro,'"
     )
@@ -575,10 +664,16 @@ with QemuSession(
         "test -f /data/models/mock-ssd.gguf && "
         "use-model | grep -q 'Active: mock-ssd.gguf' && "
         "grep ' /data ' /proc/mounts | grep -q 'ro,' && "
-        "rw-data && rm -f /data/models/flint-40b-a2.5b-abliterated-12g.gguf /data/models/mock-ssd.gguf /data/models/active.gguf && ro-data && "
+        "use-model smollm2-135m && "
+        "rw-data && rm -f /data/models/flint-40b-a2.5b-abliterated-iq2_s.gguf /data/models/mock-ssd.gguf && ro-data && "
+        "use-model | grep -q 'Active: smollm2-135m-instruct-q4_0.gguf' && "
         "grep ' /data ' /proc/mounts | grep -q 'ro,'"
     )
     assert rc == 0, f"SSD mock model verification / cleanup failed (rc={rc}): {ssd_clean_out}"
+
+    # Verify live 'chat' inference directly from read-only SSD /data/models/active.gguf
+    rc, ssd_chat_out = run_cmd("chat --ctx 2048 --max-tokens 8 'Say hi.'", timeout=180)
+    assert rc == 0 and len(ssd_chat_out.strip()) > 0, f"SSD live 'chat' inference failed (rc={rc}): {ssd_chat_out}"
 
     # Verify raw single-arg mount remount & cold mount via /etc/fstab, plus unmounted safety guards
     rc, fstab_mount_out = run_cmd(
@@ -597,10 +692,83 @@ with QemuSession(
         f"SSD flash-to-ssd self-protection output unexpected (rc={rc}): {ssd_flash_guard}"
     )
 
-    print(f"[qemu-verify] PASS [7/7]: Standalone SSD boot (...602/...603), dynamic /etc/fstab, and all /data CLIs verified ({ssd_data_mib} MiB)!", flush=True)
+    # Stage persistent files across /data (models, bin, scripts, ssh) + ephemeral /ram file to verify across a cold reboot
+    rc, stage_persist1 = run_cmd(
+        "rw-data && "
+        "python3 -c 'open(\"/data/models/persist-test.gguf\",\"wb\").write(b\"GGUF\\x03\\x00\\x00\\x00PERSIST\")' && "
+        "printf '#!/bin/sh\\necho PERSIST_BIN_OK\\n' > /data/bin/persist-check && chmod 0755 /data/bin/persist-check && "
+        "echo 'PERSIST_SCRIPT_OK' > /data/scripts/persist.txt"
+    )
+    assert rc == 0, f"Staging persistent /data files failed (rc={rc}): {stage_persist1}"
+
+    rc, stage_persist2 = run_cmd(
+        "mkdir -p /data/ssh && chmod 0700 /data/ssh && "
+        "rm -f /data/scripts/test_id_ed25519 /data/scripts/test_id_ed25519.pub && "
+        "ssh-keygen -t ed25519 -f /data/scripts/test_id_ed25519 -N '' -q && "
+        "cp /data/scripts/test_id_ed25519.pub /data/ssh/authorized_keys && chmod 0600 /data/ssh/authorized_keys && "
+        "ro-data && echo 'SHOULD_VANISH_ON_REBOOT' > /ram/out/ephemeral-before-reboot.txt"
+    )
+    assert rc == 0, f"Staging persistent SSH keys failed (rc={rc}): {stage_persist2}"
+
+    print(f"[qemu-verify] PASS [8/9]: Standalone SSD boot (...602/...603), dynamic /etc/fstab, /data CLIs & live SSD chat verified ({ssd_data_mib} MiB)!", flush=True)
     ssd_vm.poweroff()
 
+# =========================================================================
+# STAGE 3: Cold-reboot the standalone SSD (NO USB) and verify:
+#          - All /data files (models, bin, scripts, ssh, --keep-data export) persist cleanly
+#          - /data boots back ro,noatime (rejecting writes until rw-data)
+#          - /ram ephemeral data vanished (amnesia verified)
+#          - ssh-toggle authenticates with persisted /data/ssh/authorized_keys
+#          - live 'chat' still works after reboot
+# =========================================================================
+print("[qemu-verify] [9/9] Cold-rebooting standalone SSD to verify /data persistence, /ram amnesia, SSH key auth & post-reboot chat...", flush=True)
+with QemuSession(
+    drives=[f"file={test_ssd},format=raw,if=ide,index=0"],
+    vars_path=ovmf_vars_ssd,
+) as reboot_vm:
+    run_cmd = reboot_vm.run_cmd
+
+    reboot_vm.read_until("themis:", boot_timeout_s, "SSD reboot shell prompt")
+    reboot_vm.read_until("# ", 15, "SSD reboot shell prompt terminator")
+    time.sleep(1.0)
+
+    # Confirm / and /data are back to ro,noatime and /data rejects writes without rw-data
+    rc, rb_ro = run_cmd(
+        "grep ' /data ' /proc/mounts | grep -q 'ro,' && "
+        "grep ' /data ' /proc/mounts | grep -q 'noatime' && "
+        "! touch /data/should-fail-ro 2>/dev/null"
+    )
+    assert rc == 0, f"Post-reboot /data read-only check failed (rc={rc}): {rb_ro}"
+
+    # Confirm all /data files survived reboot + /data/bin executable works on $PATH + /ram amnesia held
+    rc, rb_persist = run_cmd(
+        "test -s /data/models/smollm2-135m-instruct-q4_0.gguf && "
+        "test -s /data/models/persist-test.gguf && "
+        "use-model | grep -q 'Active: smollm2-135m-instruct-q4_0.gguf' && "
+        "persist-check | grep -qx 'PERSIST_BIN_OK' && "
+        "grep -qx 'PERSIST_SCRIPT_OK' /data/scripts/persist.txt && "
+        "grep -q 'colchix-export-ok' /data/themis-out-*/verify.txt && "
+        "test ! -e /ram/out/ephemeral-before-reboot.txt"
+    )
+    assert rc == 0, f"Post-reboot persistence / amnesia check failed (rc={rc}): {rb_persist}"
+
+    # Confirm ssh-toggle authenticates over loopback using persisted /data/ssh/authorized_keys
+    rc, rb_ssh = run_cmd(
+        "ssh-toggle on && sleep 1 && "
+        "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=10 "
+        "-i /data/scripts/test_id_ed25519 root@127.0.0.1 'echo SSH_AUTH_OK' && "
+        "ssh-toggle off"
+    )
+    assert rc == 0 and "SSH_AUTH_OK" in rb_ssh, f"Post-reboot SSH key auth test failed (rc={rc}): {rb_ssh}"
+
+    # Confirm live 'chat' still works cleanly after reboot
+    rc, rb_chat = run_cmd("chat --ctx 2048 --max-tokens 8 'Say ok.'", timeout=180)
+    assert rc == 0 and len(rb_chat.strip()) > 0, f"Post-reboot live 'chat' failed (rc={rc}): {rb_chat}"
+
+    print("[qemu-verify] PASS [9/9]: Cold-reboot persistence (/data models, bin, scripts, ssh, --keep-data), /ram amnesia, SSH auth & post-reboot chat verified!", flush=True)
+    reboot_vm.poweroff()
+
 print("\n================================================================", flush=True)
-print("  ALL 7 QEMU SKYLAKE-CLIENT VERIFICATION CHECKS PASSED!", flush=True)
+print("  ALL 9 QEMU SKYLAKE-CLIENT VERIFICATION CHECKS PASSED!", flush=True)
 print("================================================================", flush=True)
 PYEOF

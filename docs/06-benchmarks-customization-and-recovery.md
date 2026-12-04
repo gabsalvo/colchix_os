@@ -50,8 +50,8 @@ taskset -c 0-3 /usr/local/bin/llama-cli \
   --ctx-size 4096 \
   --cache-type-k q8_0 --cache-type-v q4_0 \
   --flash-attn on \
-  --mmap \
   --no-warmup \
+  --single-turn \
   -n 128 \
   --prompt "Explain the Skylake AVX2 FMA3 pipeline and DDR4 memory bandwidth tradeoffs in detail." \
   --no-display-prompt
@@ -125,6 +125,9 @@ Because `/` (`ROOT_RO`) is immutable, OS corruption is virtually impossible. If 
    umount /dev/sda3 2>/dev/null || true
    e2fsck -fy /dev/sda3
    ```
-4. To upgrade the OS partitions (`ESP` + `ROOT_RO`) cleanly from a newer release without wiping `/data/models`, copy only partitions 1 and 2 from the new USB stick or back up `/data` before re-running `flash-to-ssd`.
+4. To upgrade the OS partitions (`ESP` + `ROOT_RO`) cleanly from a newer USB release **without wiping `/data/models`**, run:
+   ```sh
+   flash-to-ssd --keep-data /dev/sda   # or /dev/nvme0n1
+   ```
 
 Back to [README](../README.md)

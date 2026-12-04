@@ -32,13 +32,16 @@ def server_healthy(base_url: str, api_key: str) -> bool:
         return False
 
 
-def stream_completion(base_url: str, api_key: str, messages: list, temperature: float) -> str:
-    payload = json.dumps({
+def stream_completion(base_url: str, api_key: str, messages: list, temperature: float, max_tokens: int = 0) -> str:
+    body = {
         "model": "local",
         "messages": messages,
         "temperature": temperature,
         "stream": True,
-    }).encode("utf-8")
+    }
+    if max_tokens > 0:
+        body["max_tokens"] = max_tokens
+    payload = json.dumps(body).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -83,12 +86,14 @@ def main() -> int:
     parser.add_argument("--model", default="/data/models/active.gguf", help="Model path if auto-starting start-llm")
     parser.add_argument("--system", default="You are a helpful, concise assistant running locally on Colchix OS.", help="Initial system prompt")
     parser.add_argument("--temp", type=float, default=0.3, help="Sampling temperature (default: 0.3)")
+    parser.add_argument("--max-tokens", type=int, default=0, help="Optional max tokens per reply (0 = unlimited)")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""), help="Optional Bearer API key")
     parser.add_argument("--keep-server", action="store_true", help="Keep auto-started llama-server running after exit")
     args = parser.parse_args()
 
     base_url = f"http://{args.host}:{args.port}"
     spawned_proc = None
+    log_f = None
 
     try:
         if not server_healthy(base_url, args.api_key):
@@ -102,9 +107,9 @@ def main() -> int:
 
             log_path = "/ram/var/log/llama-server.log"
             os.makedirs("/ram/var/log", exist_ok=True)
-            log_f = open(log_path, "ab")
+            log_f = open(log_path, "wb")
             spawned_proc = subprocess.Popen(
-                ["/usr/bin/start-llm", "--port", str(args.port), "--ctx", str(args.ctx), "--model", args.model],
+                ["start-llm", "--port", str(args.port), "--ctx", str(args.ctx), "--model", args.model],
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 preexec_fn=os.setsid,
@@ -112,7 +117,15 @@ def main() -> int:
             t0 = time.monotonic()
             while True:
                 if spawned_proc.poll() is not None:
-                    print(f"\n[chat] ERROR: llama-server exited early (see {log_path}).", file=sys.stderr)
+                    log_f.flush()
+                    print(f"\n[chat] ERROR: llama-server exited early (see {log_path}):", file=sys.stderr)
+                    try:
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
+                            tail = lf.read().splitlines()[-10:]
+                        for ln in tail:
+                            print(f"  {ln}", file=sys.stderr)
+                    except OSError:
+                        pass
                     return 1
                 if server_healthy(base_url, args.api_key):
                     sys.stderr.write(f"\r{C_EM}[chat]{C_RST} Model ready ({time.monotonic() - t0:.1f}s).                    \n")
@@ -126,7 +139,7 @@ def main() -> int:
         # One-shot mode: chat "your question"
         if args.prompt:
             messages.append({"role": "user", "content": " ".join(args.prompt)})
-            stream_completion(base_url, args.api_key, messages, args.temp)
+            stream_completion(base_url, args.api_key, messages, args.temp, args.max_tokens)
             return 0
 
         # Interactive multi-turn terminal chat
@@ -154,7 +167,7 @@ def main() -> int:
             messages.append({"role": "user", "content": user_in})
             sys.stdout.write(f"\n{C_EM}themis > {C_RST}")
             sys.stdout.flush()
-            reply = stream_completion(base_url, args.api_key, messages, args.temp)
+            reply = stream_completion(base_url, args.api_key, messages, args.temp, args.max_tokens)
             if reply:
                 messages.append({"role": "assistant", "content": reply})
 
@@ -164,6 +177,11 @@ def main() -> int:
             try:
                 os.killpg(os.getpgid(spawned_proc.pid), signal.SIGTERM)
                 spawned_proc.wait(timeout=5)
+            except Exception:
+                pass
+        if log_f is not None:
+            try:
+                log_f.close()
             except Exception:
                 pass
 

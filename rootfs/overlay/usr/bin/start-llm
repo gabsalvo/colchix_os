@@ -20,7 +20,7 @@ Options:
 
 Launches /usr/local/bin/llama-server pinned to CPUs 0-3 with:
   --threads 2 --threads-batch 4 --cache-type-k q8_0 --cache-type-v q4_0
-  --flash-attn on --mmap --no-warmup --jinja
+  --flash-attn on --no-warmup --jinja  (mmap enabled by default via --load-mode auto)
 EOF
 }
 
@@ -83,6 +83,7 @@ GEN_THREADS=2
 [ "$NPROC" -lt 2 ] && GEN_THREADS=1
 
 echo "[start-llm] Launching Skylake llama-server on http://${HOST}:${PORT} (cpus=0-${MAX_CPU}, ctx=${CTX}, model=${MODEL})"
+unset LLAMA_ARG_MODEL
 exec taskset -c "0-${MAX_CPU}" /usr/local/bin/llama-server \
     --model "$MODEL" \
     --host "$HOST" --port "$PORT" \
@@ -92,7 +93,6 @@ exec taskset -c "0-${MAX_CPU}" /usr/local/bin/llama-server \
     --cache-type-k q8_0 \
     --cache-type-v q4_0 \
     --flash-attn on \
-    --mmap \
     --no-warmup \
     --jinja \
     "$@"

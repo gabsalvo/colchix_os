@@ -12,7 +12,9 @@ All models live on Partition 3 (`/data/models/`). After running `flash-to-ssd`, 
 3. Verifies the 4-byte `GGUF` magic header (`47 47 55 46`) before activating.
 4. Atomically moves the file into `/data/models/<name>`, updates `/data/models/active.gguf`, syncs, and remounts `/data` read-only (guaranteed via `trap` even on `Ctrl+C` or error).
 
-### Built-In 16 GB Skylake Presets
+### Built-In 16 GB Skylake Presets (All Open / No `HF_TOKEN` Required)
+
+Colchix OS ships with **`smollm2-135m`** (`SmolLM2-135M-Instruct-Q4_0`, 88 MiB) pre-installed as `/data/models/active.gguf` so `chat` and `start-llm` work immediately offline on first boot. Pull any larger 16 GB Skylake model anytime with `fetch-model`:
 
 ```sh
 # List all curated presets
@@ -25,15 +27,16 @@ fetch-model --preset qwen38-27b
 fetch-model --preset qwen38-27b-heretic
 fetch-model --preset gemma4-12b
 
-# Download all 4 core presets sequentially (~42 GiB total; sets flint40b active)
+# Download all 4 core presets sequentially (~41 GiB total; sets flint40b active)
 fetch-model --preset all
 ```
 
 | Preset | Repository & File | Active / Total | Size | Best Use Case |
 | --- | --- | --- | --- | --- |
-| `flint40b` | `orcarouter/Flint-abliterated-GGUF` :: `Flint-abliterated-Mix-12G.gguf` | 2.5B / 40B MoE | 11.2 GiB | Best all-around speed + quality on i5-6200U (262K native ctx) |
+| `smollm2-135m` | `bartowski/SmolLM2-135M-Instruct-GGUF` :: `...-Q4_0.gguf` | 135M Dense | 88 MiB | Pre-installed offline starter & CI verification model |
+| `flint40b` | `mradermacher/Flint-40B-A2.5B-abliterated-i1-GGUF` :: `....i1-IQ2_S.gguf` | 2.5B / 40B MoE | 11.1 GiB | Fast MoE speed + quality on i5-6200U |
 | `qwen36-35b` | `HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive` :: `...-IQ2_M.gguf` | 3B / 35B MoE | 10.9 GiB | Fast MoE decode with ~5 GiB RAM left for long contexts |
-| `qwen38-27b` | `orcarouter/Qwen3.8-27B-Uncensored-GGUF` :: `...-Q3_K_M.gguf` | 27B dense | 12.6 GiB | Deep reasoning & planning (~1.5–2 tok/s on DDR4) |
+| `qwen38-27b` | `HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF` :: `...-IQ3_M.gguf` | 27B dense | 11.9 GiB | Deep reasoning & planning (~1.5–2 tok/s on DDR4) |
 | `qwen38-27b-heretic` | `0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF` :: `RVN-Q3_K_M.gguf` | 27B dense | 12.4 GiB | Double-refined Heretic/RVN abliterated variant |
 | `gemma4-12b` | `HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced` :: `...-Q4_K_M.gguf` | 12B dense QAT | 6.9 GiB | Clean full Q4 precision with ~9 GiB free for huge contexts |
 

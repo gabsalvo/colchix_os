@@ -6,7 +6,7 @@ Bare-minimum monolithic **Linux 6.12 LTS** + Skylake-tuned **`llama.cpp`** local
   https://github.com/gabsalvo/colchix_os/releases/tag/latest
 - **Footprint:** **~31 MB idle OS RAM** with live Gigabit Ethernet + DHCP active (~23 MB offline; verified in headless OVMF + QEMU `-cpu Skylake-Client -m 4096`), leaving ~15.6+ GiB DDR4 free for models & KV cache.
 - **Boot Experience:** Direct UEFI `EFI_STUB` boot (no GRUB, no initramfs) → 60 FPS `/dev/fb0` **Colchix** boot splash (~3.80 s, `KD_GRAPHICS`, press any key to skip, 0 MB RAM left behind) → solid-emerald Colchix ASCII console on `themis:/#` with **Italian (`it`)** default console keymap (re-display anytime with `colchix`).
-- **Chat Locally or Over Wi-Fi/LAN:** Run `chat` right on the laptop console for streaming terminal chat, or run `start-llm --lan` to open the built-in browser Chat UI at `http://<themis-ip>:8080` + OpenAI/Anthropic APIs.
+- **Chat Locally or Over Wi-Fi/LAN:** Ships with a built-in starter model (`SmolLM2-135M-Instruct-Q4_0`, 88 MiB) so `chat` and `start-llm` work immediately offline; pull larger 16 GB models anytime with `fetch-model` or serve the built-in browser Chat UI at `http://<themis-ip>:8080` + OpenAI/Anthropic APIs.
 - **Built-in Developer Suite:** Pre-installed `git`, `gcc`/`g++`/`make`/`cmake`/`samu` (`build-base` + `linux-headers`), `python3` + `pip` + `python3-dev` + `cython` (Python-to-native compiler), `tmux`, `nano`, `htop`, `sqlite3`, `rsync`, `curl`, `jq`, and `openssl`.
 - **Zero-Write Runtime:** Immutable read-only `/` (`ROOT_RO`), read-only `/data` (`USER_DATA`, expanded to ~248 GB on SSD), and a 384 MiB ephemeral `tmpfs` at `/ram`.
 
@@ -28,10 +28,10 @@ Bare-minimum monolithic **Linux 6.12 LTS** + Skylake-tuned **`llama.cpp`** local
 ## 60-Second Quick Start
 
 ```sh
-# 1. Boot from Rufus-flashed USB (F9 -> UEFI USB), then install to internal 250 GB SSD:
+# 1. Boot from Rufus-flashed USB (F9 -> UEFI USB), then install or upgrade on internal SSD:
 lsblk -o NAME,SIZE,MODEL,TRAN
-flash-to-ssd /dev/sda            # or /dev/nvme0n1
-poweroff -f                      # unplug USB, then power back on
+flash-to-ssd /dev/sda               # fresh install (or --keep-data /dev/sda to upgrade OS & keep /data/models!)
+poweroff -f                         # unplug USB, then power back on
 
 # 2. Connect network (Ethernet eth0 is automatic via dhcpcd):
 wifi-connect "YourSSID" "YourPassword"

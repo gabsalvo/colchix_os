@@ -65,7 +65,7 @@ Inside `chat`, type `/clear` to reset context, `/system <prompt>` to change the 
 
 ### Running `start-llm` (Built-In Browser Chat UI + OpenAI/Anthropic API)
 `start-llm` pins `/usr/local/bin/llama-server` to CPUs `0-3` via `taskset` with Skylake i5-6200U defaults:
-`--threads 2 --threads-batch 4 --ctx-size 16384 --cache-type-k q8_0 --cache-type-v q4_0 --flash-attn on --mmap --no-warmup --jinja`, **and serves `llama.cpp`'s built-in ChatGPT-style Web UI at `http://<themis-ip>:8080`** (disable UI anytime with `-- --no-webui`).
+`--threads 2 --threads-batch 4 --ctx-size 16384 --cache-type-k q8_0 --cache-type-v q4_0 --flash-attn on --no-warmup --jinja` (`mmap` is enabled automatically via `--load-mode auto`), **and serves `llama.cpp`'s built-in ChatGPT-style Web UI at `http://<themis-ip>:8080`** (disable UI anytime with `-- --no-webui`).
 
 | Command | Behavior |
 | --- | --- |

@@ -12,18 +12,19 @@ Usage:
   fetch-model <direct_url> [output_name]
   fetch-model --help
 
-Built-in 16 GB Skylake Model Presets:
-  flint40b            Flint 40B-A2.5B Abliterated (orcarouter/Flint-abliterated-GGUF, 11.2 GiB, 262K ctx)
+Built-in 16 GB Skylake Model Presets (all open / no HF_TOKEN required):
+  smollm2-135m        SmolLM2 135M Instruct Q4_0 (bartowski, 88 MiB, pre-installed starter model)
+  flint40b            Flint 40B-A2.5B Abliterated IQ2_S (mradermacher, 11.1 GiB, 2.5B active MoE)
   qwen36-35b          Qwen3.6-35B-A3B Uncensored Aggressive IQ2_M (HauhauCS, 10.9 GiB, 3B active MoE)
-  qwen38-27b          Qwen3.8-27B Uncensored Q3_K_M (orcarouter/Qwen3.8-27B-Uncensored-GGUF, 12.6 GiB)
-  qwen38-27b-heretic  Qwen3.8-27B Heretic RVN Q3_K_M (0bserverx/Qwen3.8-27B-Heretic-..., 12.4 GiB)
-  gemma4-12b          Gemma 4 12B QAT Uncensored Balanced Q4_K_M (HauhauCS, 6.9 GiB)
+  qwen38-27b          Qwen3.8-27B Uncensored Aggressive IQ3_M (HauhauCS, 11.9 GiB, 27B Dense)
+  qwen38-27b-heretic  Qwen3.8-27B Heretic RVN Q3_K_M (0bserverx, 12.4 GiB, 27B Dense)
+  gemma4-12b          Gemma 4 12B QAT Uncensored Balanced Q4_K_M (HauhauCS, 6.9 GiB, 12B Dense QAT)
   all                 Download gemma4-12b, qwen36-35b, qwen38-27b, and flint40b (sets flint40b active)
 
 Examples:
   fetch-model --preset flint40b
   fetch-model --preset all
-  fetch-model orcarouter/Flint-abliterated-GGUF Flint-abliterated-Mix-12G.gguf
+  fetch-model bartowski/SmolLM2-135M-Instruct-GGUF SmolLM2-135M-Instruct-Q4_0.gguf
 
 Environment:
   HF_TOKEN   Optional Hugging Face access token for gated/private repositories.
@@ -34,15 +35,27 @@ list_presets() {
     cat <<'EOF'
 Preset              Size      Active/Total     Repository & File
 ------------------  --------  ---------------  ------------------------------------------------------------------
-flint40b            11.2 GiB  2.5B / 40B MoE   orcarouter/Flint-abliterated-GGUF :: Flint-abliterated-Mix-12G.gguf
+smollm2-135m          88 MiB  135M Starter     bartowski/SmolLM2-135M-Instruct-GGUF :: SmolLM2-135M-Instruct-Q4_0.gguf
+flint40b            11.1 GiB  2.5B / 40B MoE   mradermacher/Flint-40B-A2.5B-abliterated-i1-GGUF :: Flint-40B-A2.5B-abliterated.i1-IQ2_S.gguf
 qwen36-35b          10.9 GiB  3B / 35B MoE     HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive :: Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf
-qwen38-27b          12.6 GiB  27B Dense        orcarouter/Qwen3.8-27B-Uncensored-GGUF :: Qwen3.8-27B-Uncensored-Q3_K_M.gguf
+qwen38-27b          11.9 GiB  27B Dense        HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF :: Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-IQ3_M.gguf
 qwen38-27b-heretic  12.4 GiB  27B Dense        0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF :: RVN-Q3_K_M.gguf
 gemma4-12b           6.9 GiB  12B Dense QAT    HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced :: Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf
-all                 ~42 GiB   4 Core Models    Downloads gemma4-12b, qwen36-35b, qwen38-27b, flint40b (active: flint40b)
+all                 ~41 GiB   4 Core Models    Downloads gemma4-12b, qwen36-35b, qwen38-27b, flint40b (active: flint40b)
 
 Run: fetch-model --preset <name>
 Switch active model later: use-model <filename.gguf>
+EOF
+}
+
+print_preset_urls() {
+    cat <<'EOF'
+smollm2-135m https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_0.gguf
+flint40b https://huggingface.co/mradermacher/Flint-40B-A2.5B-abliterated-i1-GGUF/resolve/main/Flint-40B-A2.5B-abliterated.i1-IQ2_S.gguf
+qwen36-35b https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf
+qwen38-27b https://huggingface.co/HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF/resolve/main/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-IQ3_M.gguf
+qwen38-27b-heretic https://huggingface.co/0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF/resolve/main/RVN-Q3_K_M.gguf
+gemma4-12b https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced/resolve/main/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf
 EOF
 }
 
@@ -55,6 +68,10 @@ case "${1:-}" in
         list_presets
         exit 0
         ;;
+    --print-preset-urls)
+        print_preset_urls
+        exit 0
+        ;;
     --preset)
         PRESET="${2:-}"
         if [ -z "$PRESET" ]; then
@@ -62,11 +79,17 @@ case "${1:-}" in
             exit 1
         fi
         case "$PRESET" in
+            smollm2-135m)
+                exec "$0" \
+                    "bartowski/SmolLM2-135M-Instruct-GGUF" \
+                    "SmolLM2-135M-Instruct-Q4_0.gguf" \
+                    "smollm2-135m-instruct-q4_0.gguf"
+                ;;
             flint40b)
                 exec "$0" \
-                    "orcarouter/Flint-abliterated-GGUF" \
-                    "Flint-abliterated-Mix-12G.gguf" \
-                    "flint-40b-a2.5b-abliterated-12g.gguf"
+                    "mradermacher/Flint-40B-A2.5B-abliterated-i1-GGUF" \
+                    "Flint-40B-A2.5B-abliterated.i1-IQ2_S.gguf" \
+                    "flint-40b-a2.5b-abliterated-iq2_s.gguf"
                 ;;
             qwen36-35b)
                 exec "$0" \
@@ -76,9 +99,9 @@ case "${1:-}" in
                 ;;
             qwen38-27b)
                 exec "$0" \
-                    "orcarouter/Qwen3.8-27B-Uncensored-GGUF" \
-                    "Qwen3.8-27B-Uncensored-Q3_K_M.gguf" \
-                    "qwen3.8-27b-uncensored-q3_k_m.gguf"
+                    "HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF" \
+                    "Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-IQ3_M.gguf" \
+                    "qwen3.8-27b-uncensored-iq3_m.gguf"
                 ;;
             qwen38-27b-heretic)
                 exec "$0" \
@@ -98,16 +121,16 @@ case "${1:-}" in
                     exit 1
                 fi
                 AVAIL_GB="$(df -Pk /data 2>/dev/null | awk 'END {print int($4 / 1048576)}' || echo 0)"
-                if [ "${AVAIL_GB:-0}" -lt 45 ]; then
-                    echo "[fetch-model] WARNING: /data reports only ~${AVAIL_GB} GiB free (~42 GiB needed for all 4 models)." >&2
-                    echo "[fetch-model] If booted from the 128 MB USB stub, install to your internal SSD first: flash-to-ssd /dev/sda" >&2
+                if [ "${AVAIL_GB:-0}" -lt 44 ]; then
+                    echo "[fetch-model] WARNING: /data reports only ~${AVAIL_GB} GiB free (~41 GiB needed for all 4 models)." >&2
+                    echo "[fetch-model] If booted from the USB stub, install to your internal SSD first: flash-to-ssd /dev/sda" >&2
                     exit 1
                 fi
                 "$0" --preset gemma4-12b
                 "$0" --preset qwen36-35b
                 "$0" --preset qwen38-27b
                 "$0" --preset flint40b
-                echo "[fetch-model] All 4 core Skylake models installed in /data/models/ (active: flint-40b-a2.5b-abliterated-12g.gguf)."
+                echo "[fetch-model] All 4 core Skylake models installed in /data/models/ (active: flint-40b-a2.5b-abliterated-iq2_s.gguf)."
                 exit 0
                 ;;
             *)
@@ -216,13 +239,18 @@ echo "[fetch-model] Source : $URL"
 echo "[fetch-model] Target : $FINAL_FILE"
 
 if command -v curl >/dev/null 2>&1; then
+    CURL_RC=0
     if [ -n "${HF_TOKEN:-}" ]; then
         curl -fL -C - --retry 3 --retry-delay 5 --progress-bar \
             -H "Authorization: Bearer ${HF_TOKEN}" \
-            -o "$PART_FILE" "$URL"
+            -o "$PART_FILE" "$URL" || CURL_RC=$?
     else
         curl -fL -C - --retry 3 --retry-delay 5 --progress-bar \
-            -o "$PART_FILE" "$URL"
+            -o "$PART_FILE" "$URL" || CURL_RC=$?
+    fi
+    if [ "$CURL_RC" -ne 0 ]; then
+        echo "[fetch-model] ERROR: Download failed (curl exit $CURL_RC). If HTTP 401/403, the repo may be gated (set HF_TOKEN=hf_...)." >&2
+        exit "$CURL_RC"
     fi
 elif command -v python3 >/dev/null 2>&1; then
     python3 - "$URL" "$PART_FILE" <<'PYEOF'

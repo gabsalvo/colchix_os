@@ -69,15 +69,19 @@ Typical internal SSD device names on the EliteBook 840 G3:
 5. Clone Colchix OS to the internal SSD and automatically expand Partition 3 (`USER_DATA` → `/data`) to fill the full drive (~248 GB):
 
 ```sh
-# Replace /dev/sda with /dev/nvme0n1 if your internal SSD is NVMe
+# Fresh install (replace /dev/sda with /dev/nvme0n1 if NVMe)
 flash-to-ssd /dev/sda
+
+# OS-only upgrade on an existing Colchix SSD (keeps /data and all downloaded models!)
+flash-to-ssd --keep-data /dev/sda
 ```
 
 What `flash-to-ssd` does automatically:
 - Verifies `/sys/class/dmi/id/product_name` contains `HP EliteBook 840 G3` (override only if needed with `--force-hardware`).
 - Refuses to overwrite the active boot disk.
-- Prompts you to type **`YES`** to confirm erasing the target SSD.
-- Clones the 3 GPT partitions (`ESP`, `ROOT_RO`, `USER_DATA`), relocates the backup GPT header to the end of the SSD, expands Partition 3 with `sfdisk -N 3`, and resizes ext4 with `e2fsck -fy` + `resize2fs`.
+- Prompts you to type **`YES`** to confirm.
+- In full-install mode, clones the 3 GPT partitions (`ESP`, `ROOT_RO`, `USER_DATA` with the pre-installed `SmolLM2-135M` starter model), relocates the backup GPT header to the end of the SSD, expands Partition 3 with `sfdisk -N 3`, and resizes ext4 with `e2fsck -fy` + `resize2fs`.
+- In `--keep-data` mode, updates only Partition 1 (`ESP`) and Partition 2 (`ROOT_RO`), leaving Partition 3 (`/data` and all your downloaded models) untouched.
 - Gives the SSD its own partition IDs (`...601`–`...603`) and installs the matching SSD kernel (`root=PARTUUID=...602`, from `\EFI\COLCHIX\BOOTX64-SSD.EFI`), so a Colchix USB stick and the SSD install never get mixed up.
 
 > **Re-flashing an SSD installed with an older image:** older installs used the same partition IDs as the USB stick, so booting the USB actually starts the old system from the SSD and `flash-to-ssd` refuses ("Target is the active boot disk"). Run this once, reboot from the USB, then run `flash-to-ssd` again (the old SSD install stops booting until it is re-flashed):
@@ -103,6 +107,6 @@ poweroff -f
 | --- | --- | --- | --- | --- | --- |
 | 1 | `ESP` | 128 MiB | FAT32 | `11111111-2222-3333-4444-555555555501` / `...601` | UEFI boot (`\EFI\BOOT\BOOTX64.EFI`) |
 | 2 | `ROOT_RO` | 1.0 GiB | ext4 (`^has_journal`) | `11111111-2222-3333-4444-555555555502` / `...602` | `/` (`ro,noatime`) |
-| 3 | `USER_DATA` | 128 MiB → ~248 GiB | ext4 | `11111111-2222-3333-4444-555555555503` / `...603` | `/data` (`ro,noatime`) |
+| 3 | `USER_DATA` | 160 MiB → ~248 GiB | ext4 | `11111111-2222-3333-4444-555555555503` / `...603` | `/data` (`ro,noatime`, pre-seeded with `SmolLM2-135M`) |
 
 Next: [02 — Daily Boot, Networking & Local/LAN API](02-startup-and-networking.md)
