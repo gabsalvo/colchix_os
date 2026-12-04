@@ -50,8 +50,29 @@ fetch-model Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf qwen7b
 # Direct URL
 fetch-model https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
 
-# Gated or private Hugging Face repos
+# Gated or private Hugging Face repos (see section below)
 HF_TOKEN="hf_your_token_here" fetch-model org/private-repo model-q4_k_m.gguf
+```
+
+### Downloading Gated or Private Hugging Face Models (`HF_TOKEN`)
+All built-in `--preset` models above are **open / ungated** (verified HTTP 200 in CI, no account or token required).
+
+Some third-party Hugging Face repos (for example `orcarouter/Flint-abliterated-GGUF` or `orcarouter/Qwen3.8-27B-Uncensored-GGUF`, or official gated Meta/Google repos) require accepting their access prompt on Hugging Face and passing an access token—otherwise `curl` exits with **`HTTP 401`** or **`HTTP 403`**:
+
+1. Log in to [huggingface.co](https://huggingface.co) and click **Agree / Request Access** on the model repository page.
+2. Create a **Read**-only access token at `https://huggingface.co/settings/tokens` (starts with `hf_...`).
+3. Pass it inline via `HF_TOKEN` (never written to disk—stays only in RAM for that command):
+
+```sh
+# Example: pull a gated orcarouter mixed quant with your read-only HF token
+HF_TOKEN="hf_your_read_token" fetch-model \
+  orcarouter/Flint-abliterated-GGUF \
+  Flint-abliterated-Mix-12G.gguf \
+  flint-40b-mix-12g.gguf
+
+# Or export once for the current ephemeral shell session (vanishes on reboot)
+export HF_TOKEN="hf_your_read_token"
+fetch-model orcarouter/Qwen3.8-27B-Uncensored-GGUF Qwen3.8-27B-Uncensored-Q3_K_M.gguf
 ```
 
 ### Resuming Interrupted Downloads
