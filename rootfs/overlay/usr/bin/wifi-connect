@@ -92,11 +92,37 @@ start_iwd_stack() {
 }
 
 detect_wifi_iface() {
-    for d in /sys/class/net/*/wireless; do
-        if [ -d "$d" ]; then
-            basename "$(dirname "$d")"
+    for d in /sys/class/net/*; do
+        [ -e "$d" ] || continue
+        if [ -e "$d/phy80211" ] || [ -d "$d/wireless" ]; then
+            basename "$d"
             return 0
         fi
+    done
+    return 1
+}
+
+# The radio (phy0) can exist with no network interface on it: mac80211 may skip
+# the default wlan0, or an earlier iwd session may have removed it. Create wlan0 if needed.
+ensure_wifi_iface() {
+    IFACE="$(detect_wifi_iface || true)"
+    [ -n "$IFACE" ] && return 0
+    PHY=""
+    for p in /sys/class/ieee80211/*; do
+        if [ -e "$p" ]; then
+            PHY="$(basename "$p")"
+            break
+        fi
+    done
+    [ -z "$PHY" ] && return 1
+    echo "[wifi-connect] Radio $PHY has no network interface yet; creating wlan0..."
+    if ! iw phy "$PHY" interface add wlan0 type managed; then
+        echo "[wifi-connect] WARNING: 'iw phy $PHY interface add wlan0' failed." >&2
+    fi
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        IFACE="$(detect_wifi_iface || true)"
+        [ -n "$IFACE" ] && return 0
+        sleep 0.3
     done
     return 1
 }
@@ -112,9 +138,15 @@ fi
 # Unblock soft RFKill switches before touching wireless interfaces
 rfkill unblock wifi 2>/dev/null || rfkill unblock all 2>/dev/null || true
 
-IFACE="$(detect_wifi_iface || true)"
-if [ -z "$IFACE" ]; then
-    echo "[wifi-connect] ERROR: No wireless interface detected (check hardware Wi-Fi kill switch or 'dmesg | grep -i iwlwifi')." >&2
+IFACE=""
+if ! ensure_wifi_iface; then
+    if [ -n "${PHY:-}" ]; then
+        echo "[wifi-connect] ERROR: Wi-Fi radio $PHY found, but no network interface could be created on it." >&2
+        echo "  Check 'iw dev', 'rfkill list' and 'dmesg | grep -i iwlwifi'." >&2
+    else
+        echo "[wifi-connect] ERROR: No Wi-Fi hardware found (/sys/class/ieee80211 is empty)." >&2
+        echo "  Check BIOS: Advanced > Built-In Device Options > Wireless Network Device (WLAN), and 'dmesg | grep -i iwlwifi'." >&2
+    fi
     exit 1
 fi
 ip link set "$IFACE" up 2>/dev/null || true
@@ -140,7 +172,7 @@ case "$1" in
         exit 0
         ;;
     --scan)
-        if start_iwd_stack; then
+        if start_iwd_stack && ensure_wifi_iface; then
             iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
             iwctl station "$IFACE" scan >/dev/null 2>&1 || true
             sleep 3
@@ -160,6 +192,7 @@ PASS="${2:-}"
 
 connect_via_iwd() {
     start_iwd_stack || return 1
+    ensure_wifi_iface || return 1
     echo "[wifi-connect] Scanning on $IFACE (iwd) for '$SSID'..."
     iwctl device "$IFACE" set-property Powered on >/dev/null 2>&1 || true
     iwctl station "$IFACE" scan >/dev/null 2>&1 || true
@@ -190,6 +223,8 @@ connect_via_wpa_supplicant() {
     pkill -x wpa_supplicant 2>/dev/null || true
     rm -rf /ram/run/wpa_supplicant
     sleep 0.3
+    ensure_wifi_iface || return 1
+    ip link set "$IFACE" up 2>/dev/null || true
 
     WPA_CONF="/ram/run/wpa_supplicant.conf"
     python3 - "$SSID" "$PASS" "$WPA_CONF" <<'PYEOF'

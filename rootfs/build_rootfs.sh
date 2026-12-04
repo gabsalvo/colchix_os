@@ -78,6 +78,7 @@ docker run --rm \
             openssh-client \
             openssh-keygen \
             iwd \
+            iw \
             wpa_supplicant \
             dbus \
             dhcpcd \
@@ -217,6 +218,7 @@ docker run --rm \
             /usr/sbin/sshd \
             /usr/bin/iwctl \
             /usr/sbin/wpa_supplicant \
+            /usr/sbin/iw \
             /usr/bin/colchix \
             /sbin/dhcpcd \
             /usr/bin/taskset \
